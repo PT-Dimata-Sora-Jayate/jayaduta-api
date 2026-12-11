@@ -1,0 +1,596 @@
+generator client {
+    provider = "prisma-client-js"
+}
+
+datasource db {
+    provider = "postgresql"
+}
+
+enum UserRole {
+    MASYARAKAT        @map("MASYARAKAT")
+    OPERATOR_DESA     @map("OPERATOR DESA")
+    OPERATOR_DUKCAPIL @map("OPERATOR DUKCAPIL")
+    ADMIN_SISTEM      @map("ADMIN SISTEM")
+
+    @@map("user_role")
+}
+
+enum NotificationTargetRole {
+    ALL               @map("ALL")
+    MASYARAKAT        @map("MASYARAKAT")
+    OPERATOR_DESA     @map("OPERATOR DESA")
+    OPERATOR_DUKCAPIL @map("OPERATOR DUKCAPIL")
+    ADMIN_SISTEM      @map("ADMIN SISTEM")
+
+    @@map("notification_target_role")
+}
+
+enum OtpPurpose {
+    LOGIN_NEW_DEVICE @map("LOGIN NEW DEVICE")
+    SESSION_EXPIRED  @map("SESSION EXPIRED")
+    RESET_PASSWORD   @map("RESET PASSWORD")
+
+    @@map("otp_purpose")
+}
+
+enum OtpChannel {
+    EMAIL @map("EMAIL")
+
+    @@map("otp_channel")
+}
+
+enum FormFieldType {
+    TEXT     @map("TEXT")
+    NUMBER   @map("NUMBER")
+    NIK      @map("NIK")
+    DATE     @map("DATE")
+    SELECT   @map("SELECT")
+    TEXTAREA @map("TEXTAREA")
+    DECIMAL  @map("DECIMAL")
+
+    @@map("form_field_type")
+}
+
+enum ApplicationStatus {
+    BELUM_DIPROSES                      @map("BELUM DIPROSES")
+    BELUM_DIPROSES_USULAN_PERBAIKAN     @map("BELUM DIPROSES (USULAN PERBAIKAN)")
+    MENUNGGU_PERBAIKAN                  @map("MENUNGGU PERBAIKAN")
+    MENUNGGU_REVISI                     @map("MENUNGGU REVISI")
+    TERVALIDASI                         @map("TERVALIDASI")
+    DIPROSES_SIAK                       @map("DIPROSES SIAK")
+    SELESAI                             @map("SELESAI")
+    DIPROSES_DUKCAPIL                   @map("DIPROSES DUKCAPIL")
+    DIPROSES_DUKCAPIL_USULAN_PERBAIKAN  @map("DIPROSES DUKCAPIL (USULAN PERBAIKAN)")
+    PERLU_REVISI                        @map("PERLU REVISI")
+    DOKUMEN_SELESAI                     @map("DOKUMEN SELESAI")
+    DIPROSES_DESA                       @map("DIPROSES DESA")
+
+    @@map("application_status")
+}
+
+enum RevisionSource {
+    VERIFIKASI_DUKCAPIL    @map("VERIFIKASI DUKCAPIL")
+    USULAN_PERBAIKAN_WARGA @map("USULAN PERBAIKAN WARGA")
+
+    @@map("revision_source")
+}
+
+enum PrintStatus {
+    BELUM_CETAK @map("BELUM CETAK")
+    SIAP_CETAK  @map("SIAP CETAK")
+    SUDAH_CETAK @map("SUDAH CETAK")
+
+    @@map("print_status")
+}
+
+enum DocumentCategory {
+    PERSYARATAN   @map("PERSYARATAN")
+    HASIL_LAYANAN @map("HASIL LAYANAN")
+
+    @@map("document_category")
+}
+
+enum DocumentVerificationStatus {
+    MENUNGGU         @map("MENUNGGU")
+    SESUAI           @map("SESUAI")
+    PERLU_DIPERBAIKI @map("PERLU DIPERBAIKI")
+
+    @@map("document_verification_status")
+}
+
+enum FieldRevisionStatus {
+    SESUAI           @map("SESUAI")
+    PERLU_DIPERBAIKI @map("PERLU DIPERBAIKI")
+
+    @@map("field_revision_status")
+}
+
+enum DocumentActionType {
+    PREVIEW  @map("PREVIEW")
+    DOWNLOAD @map("DOWNLOAD")
+    PRINT    @map("PRINT")
+
+    @@map("document_action_type")
+}
+
+enum SurveyRespondentRole {
+    OPERATOR_DESA @map("OPERATOR DESA")
+    MASYARAKAT    @map("MASYARAKAT")
+
+    @@map("survey_respondent_role")
+}
+
+enum AuditRiskLevel {
+    NORMAL   @map("NORMAL")
+    SENSITIF @map("SENSITIF")
+    ANOMALI  @map("ANOMALI")
+
+    @@map("audit_risk_level")
+}
+
+model District {
+    id        String    @id @default(uuid()) @db.Uuid
+    code      String    @unique @db.VarChar(20)
+    name      String    @db.VarChar(100)
+    createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+    updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+    villages Village[]
+
+    @@map("districts")
+}
+
+model Village {
+    id         String   @id @default(uuid()) @db.Uuid
+    districtId String   @map("district_id") @db.Uuid
+    code       String   @unique @db.VarChar(20)
+    name       String   @db.VarChar(100)
+    createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+    updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+    district         District          @relation(fields: [districtId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+    users            User[]
+    operatorVillages OperatorVillage[]
+    applications     Application[]
+
+    @@index([districtId])
+    @@map("villages")
+}
+
+model User {
+    id                String    @id @default(uuid()) @db.Uuid
+    role              UserRole
+    nikEncrypted      String?   @map("nik_encrypted") @db.Text
+    nikHash           String?   @unique @map("nik_hash") @db.Char(64)
+    kkNumberEncrypted String?   @map("kk_number_encrypted") @db.Text
+    avatarUrl         String?   @map("avatar_url") @db.VarChar(255)
+    username          String?   @unique @db.VarChar(50)
+    email             String    @unique @db.VarChar(150)
+    phoneNumber       String    @unique @map("phone_number") @db.VarChar(20)
+    fullName          String    @map("full_name") @db.VarChar(150)
+    passwordHash      String    @map("password_hash") @db.VarChar(255)
+    accessPinHash     String?   @map("access_pin_hash") @db.VarChar(255)
+    workUnit          String?   @map("work_unit") @db.VarChar(150)
+    villageId         String?   @map("village_id") @db.Uuid
+    isActive          Boolean   @default(true) @map("is_active")
+    isOnLeave         Boolean   @default(false) @map("is_on_leave")
+    leaveStartDate    DateTime? @map("leave_start_date") @db.Date
+    leaveEndDate      DateTime? @map("leave_end_date") @db.Date
+    createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+    updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+    village                     Village?                     @relation(fields: [villageId], references: [id], onUpdate: Cascade, onDelete: SetNull)
+    assignedVillages            OperatorVillage[]            @relation("OperatorAssignedVillages")
+    villageAssignmentsCreated   OperatorVillage[]            @relation("AdminAssignedVillages")
+    sessions                    UserSession[]
+    otpVerifications            OtpVerification[]
+    updatedServices             Service[]                    @relation("ServiceUpdatedBy")
+    citizenApplications         Application[]                @relation("CitizenApplications")
+    submittedApplications       Application[]                @relation("OpdesSubmittedApplications")
+    assignedApplications        Application[]                @relation("OpdukAssignedApplications")
+    uploadedDocuments           ApplicationDocument[]
+    createdFieldRevisions       ApplicationFieldRevision[]
+    statusLogs                  ApplicationStatusLog[]
+    printLogs                   DocumentPrintLog[]
+    submittedSurveys            ApplicationSurvey[]          @relation("SurveyRespondent")
+    evaluatedSurveys            ApplicationSurvey[]          @relation("SurveyEvaluatedOpduk")
+    announcements               Announcement[]
+    auditLogs                   AuditLog[]
+    archivePermission           ArchivePermission?           @relation("UserArchivePermission")
+    updatedArchivePermissions   ArchivePermission[]          @relation("AdminUpdatedArchivePermissions")
+    updatedSystemSettings       SystemSetting[]
+    userNotificationPreferences UserNotificationPreference[]
+
+    @@index([role])
+    @@index([villageId])
+    @@map("users")
+}
+
+model OperatorVillage {
+    id         String   @id @default(uuid()) @db.Uuid
+    userId     String   @map("user_id") @db.Uuid
+    villageId  String   @map("village_id") @db.Uuid
+    assignedBy String?  @map("assigned_by") @db.Uuid
+    createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+    operator User    @relation("OperatorAssignedVillages", fields: [userId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+    village  Village @relation(fields: [villageId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+    admin    User?   @relation("AdminAssignedVillages", fields: [assignedBy], references: [id], onUpdate: Cascade, onDelete: SetNull)
+
+    @@unique([userId, villageId])
+    @@index([villageId])
+    @@index([assignedBy])
+    @@map("operator_villages")
+}
+
+model UserSession {
+    id                String    @id @default(uuid()) @db.Uuid
+    userId            String    @map("user_id") @db.Uuid
+    deviceFingerprint String    @map("device_fingerprint") @db.VarChar(255)
+    deviceInfo        String?   @map("device_info") @db.VarChar(255)
+    ipAddress         String?   @map("ip_address") @db.VarChar(45)
+    refreshTokenHash  String    @unique @map("refresh_token_hash") @db.Char(64)
+    isDeviceTrusted   Boolean   @default(false) @map("is_device_trusted")
+    expiresAt         DateTime  @map("expires_at") @db.Timestamptz
+    revokedAt         DateTime? @map("revoked_at") @db.Timestamptz
+    createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+    user User @relation(fields: [userId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+
+    @@index([userId, deviceFingerprint])
+    @@map("user_sessions")
+}
+
+model OtpVerification {
+    id           String     @id @default(uuid()) @db.Uuid
+    userId       String     @map("user_id") @db.Uuid
+    purpose      OtpPurpose
+    channel      OtpChannel @default(EMAIL)
+    otpHash      String     @map("otp_hash") @db.Char(64)
+    attemptCount Int        @default(0) @map("attempt_count") @db.SmallInt
+    expiresAt    DateTime   @map("expires_at") @db.Timestamptz
+    verifiedAt   DateTime?  @map("verified_at") @db.Timestamptz
+    createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+    user User @relation(fields: [userId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+
+    @@index([userId, purpose])
+    @@map("otp_verifications")
+}
+
+model Service {
+    id             String   @id @default(uuid()) @db.Uuid
+    parentId       String?  @map("parent_id") @db.Uuid
+    code           String   @unique @db.VarChar(30)
+    name           String   @db.VarChar(150)
+    category       String?  @db.VarChar(100)
+    description    String?  @db.Text
+    procedureNotes String?  @map("procedure_notes") @db.Text
+    estimatedSla   String?  @map("estimated_sla") @db.VarChar(50)
+    handlingUnit   String?  @map("handling_unit") @db.VarChar(150)
+    feeInfo        String   @default("Gratis / Tidak dipungut biaya") @map("fee_info") @db.VarChar(100)
+    surveyFormUrl  String?  @map("survey_form_url") @db.VarChar(500)
+    isActive       Boolean  @default(true) @map("is_active")
+    updatedBy      String?  @map("updated_by") @db.Uuid
+    createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+    updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+    parent       Service?             @relation("ServiceHierarchy", fields: [parentId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+    children     Service[]            @relation("ServiceHierarchy")
+    updater      User?                @relation("ServiceUpdatedBy", fields: [updatedBy], references: [id], onUpdate: Cascade, onDelete: SetNull)
+    requirements ServiceRequirement[]
+    formFields   ServiceFormField[]
+    applications Application[]
+
+    @@index([parentId])
+    @@index([updatedBy])
+    @@map("services")
+}
+
+model ServiceRequirement {
+    id                 String   @id @default(uuid()) @db.Uuid
+    serviceId          String   @map("service_id") @db.Uuid
+    code               String   @db.VarChar(50)
+    groupTitle         String?  @map("group_title") @db.VarChar(150)
+    name               String   @db.VarChar(200)
+    description        String?  @db.Text
+    isMandatory        Boolean  @default(true) @map("is_mandatory")
+    allowMultipleFiles Boolean  @default(true) @map("allow_multiple_files")
+    maxFileSizeKb      Int      @default(2048) @map("max_file_size_kb")
+    allowedExtensions  String   @default("pdf,jpg,jpeg,png") @map("allowed_extensions") @db.VarChar(100)
+    templateFileUrl    String?  @map("template_file_url") @db.VarChar(500)
+    sortOrder          Int      @default(0) @map("sort_order")
+    createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+    service              Service               @relation(fields: [serviceId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+    applicationDocuments ApplicationDocument[]
+
+    @@index([serviceId])
+    @@map("service_requirements")
+}
+
+model ServiceFormField {
+    id              String        @id @default(uuid()) @db.Uuid
+    serviceId       String        @map("service_id") @db.Uuid
+    sectionName     String        @map("section_name") @db.VarChar(100)
+    subtitle        String?       @db.VarChar(255)
+    fieldKey        String        @map("field_key") @db.VarChar(80)
+    fieldLabel      String        @map("field_label") @db.VarChar(150)
+    fieldType       FormFieldType @map("field_type")
+    placeholder     String?       @db.VarChar(150)
+    optionsJson     Json?         @map("options_json") @db.JsonB
+    validationRules Json?         @map("validation_rules") @db.JsonB
+    isRequired      Boolean       @default(true) @map("is_required")
+    sortOrder       Int           @default(0) @map("sort_order")
+    createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+    service Service @relation(fields: [serviceId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+
+    @@unique([serviceId, fieldKey])
+    @@map("service_form_fields")
+}
+
+model Application {
+    id                    String            @id @default(uuid()) @db.Uuid
+    ticketNumber          String            @unique @map("ticket_number") @db.VarChar(40)
+    serviceId             String            @map("service_id") @db.Uuid
+    villageId             String            @map("village_id") @db.Uuid
+    citizenUserId         String?           @map("citizen_user_id") @db.Uuid
+    submittedByOpdesId    String            @map("submitted_by_opdes_id") @db.Uuid
+    assignedOpdukId       String?           @map("assigned_opduk_id") @db.Uuid
+    applicantNikEncrypted String            @map("applicant_nik_encrypted") @db.Text
+    applicantNikHash      String            @map("applicant_nik_hash") @db.Char(64)
+    applicantName         String            @map("applicant_name") @db.VarChar(150)
+    applicantKkEncrypted  String?           @map("applicant_kk_encrypted") @db.Text
+    applicantPhone        String?           @map("applicant_phone") @db.VarChar(20)
+    applicantEmail        String?           @map("applicant_email") @db.VarChar(150)
+    applicantAddress      String?           @map("applicant_address") @db.Text
+    formData              Json              @map("form_data") @db.JsonB
+    selfieFilePath        String            @map("selfie_file_path") @db.VarChar(500)
+    status                ApplicationStatus
+    revisionSource        RevisionSource?   @map("revision_source")
+    generalRevisionNote   String?           @map("general_revision_note") @db.Text
+    archiveRegisterNumber String?           @unique @map("archive_register_number") @db.VarChar(60)
+    printStatus           PrintStatus       @default(BELUM_CETAK) @map("print_status")
+    printCount            Int               @default(0) @map("print_count")
+    hasOpdesSurvey        Boolean           @default(false) @map("has_opdes_survey")
+    hasCitizenSurvey      Boolean           @default(false) @map("has_citizen_survey")
+    estimatedCompletionAt DateTime?         @map("estimated_completion_at") @db.Timestamptz
+    completedAt           DateTime?         @map("completed_at") @db.Timestamptz
+    createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz
+    updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+    service        Service                    @relation(fields: [serviceId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+    village        Village                    @relation(fields: [villageId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+    citizenUser    User?                      @relation("CitizenApplications", fields: [citizenUserId], references: [id], onUpdate: Cascade, onDelete: SetNull)
+    submittedOpdes User                       @relation("OpdesSubmittedApplications", fields: [submittedByOpdesId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+    assignedOpduk  User?                      @relation("OpdukAssignedApplications", fields: [assignedOpdukId], references: [id], onUpdate: Cascade, onDelete: SetNull)
+    documents      ApplicationDocument[]
+    fieldRevisions ApplicationFieldRevision[]
+    statusLogs     ApplicationStatusLog[]
+    printLogs      DocumentPrintLog[]
+    surveys        ApplicationSurvey[]
+
+    @@index([applicantNikHash])
+    @@index([status])
+    @@index([printStatus])
+    @@index([serviceId])
+    @@index([villageId])
+    @@index([citizenUserId])
+    @@index([submittedByOpdesId])
+    @@index([assignedOpdukId])
+    @@index([createdAt])
+    @@map("applications")
+}
+
+model ApplicationDocument {
+    id                 String                     @id @default(uuid()) @db.Uuid
+    applicationId      String                     @map("application_id") @db.Uuid
+    requirementId      String?                    @map("requirement_id") @db.Uuid
+    documentCategory   DocumentCategory           @map("document_category")
+    documentTitle      String                     @map("document_title") @db.VarChar(200)
+    fileName           String                     @map("file_name") @db.VarChar(255)
+    filePath           String                     @map("file_path") @db.VarChar(500)
+    mimeType           String                     @map("mime_type") @db.VarChar(50)
+    fileSizeBytes      Int                        @map("file_size_bytes")
+    verificationStatus DocumentVerificationStatus @default(MENUNGGU) @map("verification_status")
+    revisionNote       String?                    @map("revision_note") @db.Text
+    isLatest           Boolean                    @default(true) @map("is_latest")
+    uploadedBy         String                     @map("uploaded_by") @db.Uuid
+    createdAt          DateTime                   @default(now()) @map("created_at") @db.Timestamptz
+
+    application Application         @relation(fields: [applicationId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+    requirement ServiceRequirement? @relation(fields: [requirementId], references: [id], onUpdate: Cascade, onDelete: SetNull)
+    uploader    User                @relation(fields: [uploadedBy], references: [id], onUpdate: Cascade, onDelete: Restrict)
+    printLogs   DocumentPrintLog[]
+
+    @@index([applicationId])
+    @@index([requirementId])
+    @@index([uploadedBy])
+    @@map("application_documents")
+}
+
+model ApplicationFieldRevision {
+    id            String              @id @default(uuid()) @db.Uuid
+    applicationId String              @map("application_id") @db.Uuid
+    fieldKey      String              @map("field_key") @db.VarChar(80)
+    fieldLabel    String              @map("field_label") @db.VarChar(150)
+    status        FieldRevisionStatus
+    revisionNote  String?             @map("revision_note") @db.Text
+    isResolved    Boolean             @default(false) @map("is_resolved")
+    createdBy     String              @map("created_by") @db.Uuid
+    createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz
+
+    application Application @relation(fields: [applicationId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+    creator     User        @relation(fields: [createdBy], references: [id], onUpdate: Cascade, onDelete: Restrict)
+
+    @@index([applicationId])
+    @@index([createdBy])
+    @@map("application_field_revisions")
+}
+
+model ApplicationStatusLog {
+    id            String   @id @default(uuid()) @db.Uuid
+    applicationId String   @map("application_id") @db.Uuid
+    fromStatus    String?  @map("from_status") @db.VarChar(40)
+    toStatus      String   @map("to_status") @db.VarChar(40)
+    actorUserId   String   @map("actor_user_id") @db.Uuid
+    note          String?  @db.Text
+    createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+    application Application @relation(fields: [applicationId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+    actor       User        @relation(fields: [actorUserId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+
+    @@index([applicationId])
+    @@index([actorUserId])
+    @@map("application_status_logs")
+}
+
+model DocumentPrintLog {
+    id            String             @id @default(uuid()) @db.Uuid
+    applicationId String             @map("application_id") @db.Uuid
+    documentId    String             @map("document_id") @db.Uuid
+    userId        String             @map("user_id") @db.Uuid
+    actionType    DocumentActionType @map("action_type")
+    ipAddress     String?            @map("ip_address") @db.VarChar(45)
+    createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz
+
+    application Application         @relation(fields: [applicationId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+    document    ApplicationDocument @relation(fields: [documentId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+    user        User                @relation(fields: [userId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+
+    @@index([applicationId])
+    @@index([documentId])
+    @@index([userId])
+    @@map("document_print_logs")
+}
+
+model ApplicationSurvey {
+    id                    String               @id @default(uuid()) @db.Uuid
+    applicationId         String               @map("application_id") @db.Uuid
+    respondentUserId      String               @map("respondent_user_id") @db.Uuid
+    respondentRole        SurveyRespondentRole @map("respondent_role")
+    evaluatedOpdukId      String?              @map("evaluated_opduk_id") @db.Uuid
+    scoreEaseOfProcess    Int?                 @map("score_ease_of_process") @db.SmallInt
+    scoreInfoClarity      Int?                 @map("score_info_clarity") @db.SmallInt
+    scoreProcessingSpeed  Int?                 @map("score_processing_speed") @db.SmallInt
+    scoreDocumentAccuracy Int?                 @map("score_document_accuracy") @db.SmallInt
+    scoreOfficerService   Int?                 @map("score_officer_service") @db.SmallInt
+    overallRating         Decimal              @map("overall_rating") @db.Decimal(2, 1)
+    externalFormConfirmed Boolean              @default(false) @map("external_form_confirmed")
+    feedbackNote          String?              @map("feedback_note") @db.Text
+    createdAt             DateTime             @default(now()) @map("created_at") @db.Timestamptz
+
+    application    Application @relation(fields: [applicationId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+    respondent     User        @relation("SurveyRespondent", fields: [respondentUserId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+    evaluatedOpduk User?       @relation("SurveyEvaluatedOpduk", fields: [evaluatedOpdukId], references: [id], onUpdate: Cascade, onDelete: SetNull)
+
+    @@unique([applicationId, respondentRole])
+    @@index([respondentUserId])
+    @@index([evaluatedOpdukId])
+    @@map("application_surveys")
+}
+
+model Announcement {
+    id          String    @id @default(uuid()) @db.Uuid
+    title       String    @db.VarChar(200)
+    content     String    @db.Text
+    isPublished Boolean   @default(true) @map("is_published")
+    publishedAt DateTime? @map("published_at") @db.Timestamptz
+    createdBy   String    @map("created_by") @db.Uuid
+    createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+    creator User @relation(fields: [createdBy], references: [id], onUpdate: Cascade, onDelete: Restrict)
+
+    @@index([isPublished, publishedAt])
+    @@index([createdBy])
+    @@map("announcements")
+}
+
+model AuditLog {
+    id              String         @id @default(uuid()) @db.Uuid
+    userId          String?        @map("user_id") @db.Uuid
+    actionCategory  String         @map("action_category") @db.VarChar(60)
+    moduleName      String         @map("module_name") @db.VarChar(80)
+    referenceNumber String?        @map("reference_number") @db.VarChar(60)
+    riskLevel       AuditRiskLevel @default(NORMAL) @map("risk_level")
+    isSuccess       Boolean        @default(true) @map("is_success")
+    description     String         @db.Text
+    ipAddress       String?        @map("ip_address") @db.VarChar(45)
+    ipLocation      String?        @map("ip_location") @db.VarChar(100)
+    userAgent       String?        @map("user_agent") @db.VarChar(255)
+    createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+    user User? @relation(fields: [userId], references: [id], onUpdate: Cascade, onDelete: SetNull)
+
+    @@index([userId])
+    @@index([actionCategory])
+    @@index([riskLevel])
+    @@index([createdAt])
+    @@map("audit_logs")
+}
+
+model ArchivePermission {
+    id            String   @id @default(uuid()) @db.Uuid
+    userId        String   @unique @map("user_id") @db.Uuid
+    canViewList   Boolean  @default(false) @map("can_view_list")
+    canSearch     Boolean  @default(false) @map("can_search")
+    canDownload   Boolean  @default(false) @map("can_download")
+    canUpload     Boolean  @default(false) @map("can_upload")
+    canDelete     Boolean  @default(false) @map("can_delete")
+    isActive      Boolean  @default(true) @map("is_active")
+    updatedBy     String?  @map("updated_by") @db.Uuid
+    updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+    user    User  @relation("UserArchivePermission", fields: [userId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+    updater User? @relation("AdminUpdatedArchivePermissions", fields: [updatedBy], references: [id], onUpdate: Cascade, onDelete: SetNull)
+
+    @@index([updatedBy])
+    @@map("archive_permissions")
+}
+
+model SystemSetting {
+    id           String   @id @default(uuid()) @db.Uuid
+    settingKey   String   @unique @map("setting_key") @db.VarChar(80)
+    settingValue String   @map("setting_value") @db.VarChar(255)
+    description  String?  @db.VarChar(255)
+    updatedBy    String?  @map("updated_by") @db.Uuid
+    updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+    updater User? @relation(fields: [updatedBy], references: [id], onUpdate: Cascade, onDelete: SetNull)
+
+    @@index([updatedBy])
+    @@map("system_settings")
+}
+
+model NotificationPreference {
+    id             String                 @id @default(uuid()) @db.Uuid
+    code           String                 @unique @db.VarChar(80)
+    title          String                 @db.VarChar(150)
+    description    String?                @db.VarChar(255)
+    targetRole     NotificationTargetRole @default(ALL) @map("target_role")
+    defaultEnabled Boolean                @default(true) @map("default_enabled")
+    isActive       Boolean                @default(true) @map("is_active")
+    sortOrder      Int                    @default(0) @map("sort_order")
+    createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz
+    updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz
+
+    userPreferences UserNotificationPreference[]
+
+    @@index([targetRole])
+    @@map("notification_preferences")
+}
+
+model UserNotificationPreference {
+    id           String   @id @default(uuid()) @db.Uuid
+    userId       String   @map("user_id") @db.Uuid
+    preferenceId String   @map("preference_id") @db.Uuid
+    isEnabled    Boolean  @default(true) @map("is_enabled")
+    updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+    user       User                   @relation(fields: [userId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+    preference NotificationPreference @relation(fields: [preferenceId], references: [id], onUpdate: Cascade, onDelete: Cascade)
+
+    @@unique([userId, preferenceId])
+    @@map("user_notification_preferences")
+}

@@ -1,0 +1,23 @@
+name: jayaduta-system
+
+services:
+  postgres:
+    image: postgres:latest
+    container_name: jayaduta-postgres
+    environment:
+      POSTGRES_DB: jayaduta
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: minimal8
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks:
+      - jayaduta-network
+
+networks:
+  jayaduta-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
