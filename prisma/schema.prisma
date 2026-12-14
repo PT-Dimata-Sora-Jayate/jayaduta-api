@@ -160,8 +160,8 @@ model Village {
 model User {
     id                String    @id @default(uuid()) @db.Uuid
     role              UserRole
-    nikEncrypted      String?   @map("nik_encrypted") @db.Text
-    nikHash           String?   @unique @map("nik_hash") @db.Char(64)
+    nikEncrypted      String   @map("nik_encrypted") @db.Text
+    nikHash           String   @unique @map("nik_hash") @db.Char(64)
     kkNumberEncrypted String?   @map("kk_number_encrypted") @db.Text
     avatarUrl         String?   @map("avatar_url") @db.VarChar(255)
     username          String?   @unique @db.VarChar(50)

@@ -1,12 +1,12 @@
 import crypto from "crypto";
 import bcrypt from 'bcrypt';
 import { prisma } from '../config/prisma';
-import { LoginInput } from "../validation/auth-validation";
-import { RegisterInput } from '../validation/auth-validation';
+import { RegisterInput, LoginInput, VerifyOtpInput } from '../validation/auth-validation';
 import { AppError } from '../util/app-error';
 import { decryptText, encryptText, hashNik } from '../util/crypto-helper';
 import {generateAccessToken, generateOtpTempToken, generateRefreshToken} from "../util/jwt";
 import {OtpPurpose, UserRole} from "@prisma/client";
+import { MailService } from "../util/mail-service";
 
 const OTP_EXPIRES_IN_SECONDS = 300
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -34,7 +34,7 @@ export interface VerifyOtpServiceInput {
     userId: string;
     purpose?: "LOGIN_OTP";
     deviceFingerprint: string;
-    otpCode: number;
+    otpCode: string;
     deviceInfo: string | null;
     ipAddress: string | null;
 }
@@ -50,7 +50,7 @@ export interface ForgotPasswordServiceInput {
 
 export interface VerifyResetOtpServiceInput {
     otpSessionId: string;
-    otpCode: number;
+    otpCode: string;
 }
 
 export interface ResetPasswordServiceInput {
@@ -81,25 +81,26 @@ function generateResetToken(): string {
     return `rst_${crypto.randomBytes(24).toString("hex")}`;
 }
 
-export class AuthService {
+class AuthService {
     public static async register(input: RegisterInput) {
-        const nikHash = hashNik(input.nik);
+        const {body} = input;
+        const nikHash = hashNik(body.nik);
 
         const existingUsers = await prisma.user.findMany({
             where: {
                 OR: [
-                    { nik_hash: nikHash },
-                    { full_name: input.full_name },
-                    { email: input.email },
-                    { phone_number: input.phone_number },
-                    { username: input.username }
+                    { nikHash: nikHash },
+                    { fullName: body.full_name },
+                    { email: body.email },
+                    { phoneNumber: body.phone_number },
+                    { username: body.username }
                 ],
             },
             select: {
-                nik_hash: true,
-                full_name: true,
+                nikHash: true,
+                fullName: true,
                 email: true,
-                phone_number: true,
+                phoneNumber: true,
                 username: true
             }
         });
@@ -107,27 +108,27 @@ export class AuthService {
         if (existingUsers.length > 0) {
             const errors: Record<string, string[]> = {};
 
-            if (existingUsers.some((u) => u.nik_hash === nikHash))  errors.nik = ['NIK sudah terdaftar'];
-            if (existingUsers.some((u) => u.full_name === input.full_name))  errors.full_name = ['Nama lengkap sudah terdaftar'];
-            if (existingUsers.some((u) => u.email === input.email)) errors.email = ['Email sudah terdaftar'];
-            if (existingUsers.some((u) => u.phone_number === input.phone_number)) errors.phone_number = ['Nomor HP/Whatsapp sudah terdaftar'];
-            if (existingUsers.some((u) => u.username === input.username)) errors.username = ['Nama Pengguna sudah digunakan'];
+            if (existingUsers.some((u) => u.nikHash === nikHash))  errors.nik = ['NIK sudah terdaftar'];
+            if (existingUsers.some((u) => u.fullName === body.full_name))  errors.full_name = ['Nama lengkap sudah terdaftar'];
+            if (existingUsers.some((u) => u.email === body.email)) errors.email = ['Email sudah terdaftar'];
+            if (existingUsers.some((u) => u.phoneNumber === body.phone_number)) errors.phone_number = ['Nomor HP/Whatsapp sudah terdaftar'];
+            if (existingUsers.some((u) => u.username === body.username)) errors.username = ['Nama Pengguna sudah digunakan'];
 
-            throw new AppError('Data sudah terdaftar', 409);
+            throw new AppError('Data sudah terdaftar', 409, errors);
         }
 
-        const passwordHash = await bcrypt.hash(input.password, 12);
+        const passwordHash = await bcrypt.hash(body.password, 12);
 
         const created = await prisma.user.create({
             data: {
                 role: 'MASYARAKAT',
-                nikEncrypted: encryptText(input.nik),
+                nikEncrypted: encryptText(body.nik),
                 nikHash: nikHash,
-                kkNumberEncrypted: encryptText(input.kk_number),
-                fullName: input.full_name,
-                phoneNumber: input.phone_number,
-                email: input.email,
-                username: input.username,
+                kkNumberEncrypted: encryptText(body.kk_number),
+                fullName: body.full_name,
+                phoneNumber: body.phone_number,
+                email: body.email,
+                username: body.username,
                 passwordHash: passwordHash,
                 isActive: true
             },
@@ -144,11 +145,11 @@ export class AuthService {
         });
 
         return {
-            id: Number(created.id),
+            id: created.id,
             role: created.role,
-            nik: input.nik,
+            nik: body.nik,
             full_name: created.fullName,
-            kk_number: input.kk_number,
+            kk_number: body.kk_number,
             phone_number: created.phoneNumber,
             email: created.email,
             username: created.username,
@@ -158,14 +159,16 @@ export class AuthService {
     }
 
     public static async login(input: LoginInput) {
-        const isNik = /^\d{16}$/.test(input.identifier);
-        const normalizedEmail = input.identifier.toLowerCase();
-        const nikHash = isNik ? hashNik(input.identifier) : null;
+        const { body } = input;
+
+        const rawIdentifier = body.identifier.trim();
+        const isNik = /^\d{16}$/.test(rawIdentifier);
+        const normalizedEmail = rawIdentifier.toLowerCase();
 
         const user = await prisma.user.findFirst({
             where: {
                 role: "MASYARAKAT",
-                ...(isNik ? { nikHash } : { email: normalizedEmail })
+                ...(isNik ? { nikHash: hashNik(rawIdentifier) } : { email: normalizedEmail })
             },
             select: {
                 id: true,
@@ -181,7 +184,7 @@ export class AuthService {
 
         if (!user) throw new AppError("NIK/Email atau kata sandi salah", 401);
 
-        const isPasswordValid = await bcrypt.compare(input.password, user.passwordHash);
+        const isPasswordValid = await bcrypt.compare(body.password, user.passwordHash);
         if (!isPasswordValid) throw new AppError("NIK/Email atau kata sandi salah", 401);
 
         if (!user.isActive) {
@@ -190,18 +193,37 @@ export class AuthService {
 
         const now = new Date();
 
-        const trustedSession = await prisma.userSession.findFirst({
+        const latestDeviceSession = await prisma.userSession.findFirst({
             where: {
                 userId: user.id,
-                deviceFingerprint: input.deviceFingerprint,
-                isDeviceTrusted: true,
-                revokedAt: null,
-                expiresAt: { gt: now }
+                deviceFingerprint: body.deviceFingerprint
             },
-            select: { id: true }
+            orderBy: {
+                createdAt: "desc"
+            },
+            select: {
+                id: true,
+                isDeviceTrusted: true,
+                revokedAt: true,
+                expiresAt: true
+            },
         });
 
-        if (!trustedSession) {
+        const hasActiveTrustedSession =
+            Boolean(latestDeviceSession) &&
+            latestDeviceSession!.isDeviceTrusted &&
+            latestDeviceSession!.revokedAt === null &&
+            latestDeviceSession!.expiresAt > now;
+
+        if (!hasActiveTrustedSession) {
+            const isSessionExpiredOrRevoked =
+                Boolean(latestDeviceSession) &&
+                Boolean(latestDeviceSession!.isDeviceTrusted) &&
+                (latestDeviceSession!.revokedAt !== null || latestDeviceSession!.expiresAt <= now);
+            const otpPurpose = isSessionExpiredOrRevoked
+                ? OtpPurpose.SESSION_EXPIRED
+                : OtpPurpose.LOGIN_NEW_DEVICE;
+
             const otpCode = generateOtp6Digit();
             const otpHash = hashValue(otpCode);
             const expiresAt = new Date(now.getTime() + OTP_EXPIRES_IN_SECONDS * 1000);
@@ -209,15 +231,26 @@ export class AuthService {
             await prisma.otpVerification.create({
                 data: {
                     userId: user.id,
-                    purpose: OtpPurpose.LOGIN_NEW_DEVICE,
+                    purpose: otpPurpose,
                     channel: "EMAIL",
                     otpHash,
                     attemptCount: 0,
                     expiresAt
-                }
+                },
             });
 
-            // TODO: Kirim otpCode ke user.email via mail service
+            try {
+                await MailService.sendOtpEmail({
+                    to: user.email,
+                    fullName: user.fullName,
+                    otpCode,
+                    expiresInSeconds: OTP_EXPIRES_IN_SECONDS,
+                    purpose: otpPurpose,
+                });
+            } catch (error) {
+                console.error("[AuthService.login] Gagal mengirim email OTP: ", error);
+                throw new AppError("Gagal mengirim kode OTP melalui email, silakan coba lagi", 500);
+            }
 
             const tempToken = generateOtpTempToken({
                 userId: user.id,
@@ -233,7 +266,7 @@ export class AuthService {
                     expires_in_seconds: OTP_EXPIRES_IN_SECONDS,
                     temp_token: tempToken
                 }
-            }
+            };
         }
 
         const refreshToken = generateRefreshToken({
@@ -244,13 +277,14 @@ export class AuthService {
         const sessionExpiresAt = new Date(now.getTime() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000);
 
         await prisma.userSession.update({
-            where: { id: trustedSession.id },
+            where: { id: latestDeviceSession!.id },
             data: {
                 refreshTokenHash,
-                deviceInfo: input.deviceInfo ?? null,
-                ipAddress: input.ipAddress ?? null,
+                deviceInfo: body.deviceInfo ?? null,
+                ipAddress: body.ipAddress ?? null,
+                revokedAt: null,
                 expiresAt: sessionExpiresAt
-            }
+            },
         });
 
         const accessToken = generateAccessToken({
@@ -258,7 +292,7 @@ export class AuthService {
             role: user.role
         });
 
-        const nikPlain = user.nikEncrypted ? decryptText(user.nikEncrypted) : null;
+        const nikPlain = decryptText(user.nikEncrypted);
 
         return {
             message: "Login berhasil",
@@ -288,7 +322,9 @@ export class AuthService {
         const otpRecord = await prisma.otpVerification.findFirst({
             where: {
                 userId: input.userId,
-                purpose: OtpPurpose.LOGIN_NEW_DEVICE,
+                purpose: {
+                    in: [OtpPurpose.LOGIN_NEW_DEVICE, OtpPurpose.SESSION_EXPIRED]
+                },
                 verifiedAt: null
             },
             orderBy: {
@@ -305,11 +341,10 @@ export class AuthService {
         }
 
         if (otpRecord.attemptCount >= MAX_OTP_ATTEMPTS) {
-            throw new AppError("Kode yang anda masukkan salah, pastikan kode sudah benar", 400);
+            throw new AppError("Batas percobaan kode OTP telah terlampaui, silakan login ulang", 400);
         }
 
-        const normalizedOtp = String(input.otpCode).padStart(6, "0");
-        const submittedOtpHash = hashValue(normalizedOtp);
+        const submittedOtpHash = hashValue(input.otpCode);
 
         if (submittedOtpHash !== otpRecord.otpHash) {
             await prisma.otpVerification.update({
@@ -373,6 +408,7 @@ export class AuthService {
                 data: {
                     refreshTokenHash,
                     isDeviceTrusted: true,
+                    revokedAt: null,
                     deviceInfo: input.deviceInfo,
                     ipAddress: input.ipAddress,
                     expiresAt: sessionExpiresAt
@@ -440,7 +476,9 @@ export class AuthService {
         const latestOtp = await prisma.otpVerification.findFirst({
             where: {
                 userId: user.id,
-                purpose: OtpPurpose.LOGIN_NEW_DEVICE,
+                purpose: {
+                    in: [OtpPurpose.LOGIN_NEW_DEVICE, OtpPurpose.SESSION_EXPIRED]
+                },
                 verifiedAt: null
             },
             orderBy: {
@@ -448,6 +486,7 @@ export class AuthService {
             },
             select: {
                 id: true,
+                purpose: true,
                 createdAt: true
             }
         });
@@ -456,12 +495,13 @@ export class AuthService {
             const elapsedSeconds = Math.floor((now.getTime() - latestOtp.createdAt.getTime()) / 1000);
             if (elapsedSeconds < RESEND_COOLDOWN_SECONDS) {
                 throw new AppError(
-                    "Mohon tunggu 60 detik sebelum meminta kirim ulang kode OTP",
+                    "Mohon tunggu " + RESEND_COOLDOWN_SECONDS + " detik sebelum meminta kirim ulang kode OTP",
                     429
                 );
             }
         }
 
+        const otpPurpose = latestOtp?.purpose ?? OtpPurpose.LOGIN_NEW_DEVICE;
         const otpCode = generateOtp6Digit();
         const otpHash = hashValue(otpCode);
         const expiresAt = new Date(now.getTime() + OTP_EXPIRES_IN_SECONDS * 1000);
@@ -469,7 +509,7 @@ export class AuthService {
         await prisma.otpVerification.create({
             data: {
                 userId: user.id,
-                purpose: OtpPurpose.LOGIN_NEW_DEVICE,
+                purpose: otpPurpose,
                 channel: "EMAIL",
                 otpHash,
                 attemptCount: 0,
@@ -477,7 +517,17 @@ export class AuthService {
             }
         });
 
-        // TODO: Kirim otpCode ke user.email via mail service
+        try {
+            await MailService.sendOtpEmail({
+                to: user.email,
+                otpCode,
+                expiresInSeconds: OTP_EXPIRES_IN_SECONDS,
+                purpose: otpPurpose
+            });
+        } catch (error) {
+            console.error("[AuthService.resendOtp] Gagal mengirim email OTP: ", error);
+            throw new AppError("Gagal mengirim kode OTP melalui email, silakan coba lagi", 500);
+        }
 
         return {
             otp_channel: "EMAIL",
@@ -521,11 +571,21 @@ export class AuthService {
             }
         });
 
-        // TODO: Kirim otpCode ke user.email via mail service untuk reset password
+        try {
+            await MailService.sendOtpEmail({
+                to: user.email,
+                otpCode,
+                expiresInSeconds: OTP_EXPIRES_IN_SECONDS,
+                purpose: OtpPurpose.RESET_PASSWORD
+            });
+        } catch (error) {
+            console.error("[AuthService.forgotPassword] Gagal mengirim email OTP: ", error);
+            throw new AppError("Gagal mengirim kode OTP melalui email, silakan coba lagi", 500);
+        }
 
         return {
             otp_session_id: otpRecord.id,
-            purpose: OtpPurpose.RESET_PASSWORD,
+            purpose:"RESET PASSWORD",
             channel: "EMAIL",
             email_masked: maskEmail(user.email),
             expires_in_seconds: OTP_EXPIRES_IN_SECONDS
@@ -555,8 +615,7 @@ export class AuthService {
             throw new AppError("Kode yang anda masukkan salah, pastikan kode sudah benar", 400);
         }
 
-        const normalizedOtp = String(input.otpCode).padStart(6, "0");
-        const submittedOtpHash = hashValue(normalizedOtp);
+        const submittedOtpHash = hashValue(input.otpCode.trim());
 
         if (submittedOtpHash !== otpRecord.otpHash) {
             await prisma.otpVerification.update({
@@ -576,8 +635,8 @@ export class AuthService {
             where: { id: otpRecord.id },
             data: {
                 verifiedAt: now,
-                resetTokenHash,
-                resetExpiresAt
+                otpHash: resetTokenHash,
+                expiresAt: resetExpiresAt
             }
         });
 
@@ -603,7 +662,7 @@ export class AuthService {
             }
         });
 
-        if (!otpRecord || otpRecord.expiresAt <= now) {
+        if (!otpRecord || !otpRecord.expiresAt || otpRecord.expiresAt <= now) {
             throw new AppError("Token reset kata sandi tidak valid atau sudah kedaluwarsa", 401);
         }
 
@@ -652,7 +711,7 @@ export class AuthService {
     }
 
     public static async operatorLogin(input: OperatorLoginServiceInput) {
-        const normalizedUsername = input.username.trim();
+        const normalizedUsername = input.username.trim().toLowerCase();
 
         const user = await prisma.user.findUnique({
             where: { username: normalizedUsername },
@@ -753,3 +812,5 @@ export class AuthService {
         };
     }
 }
+
+export default AuthService;

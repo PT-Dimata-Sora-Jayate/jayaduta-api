@@ -17,13 +17,14 @@ export const generateAccessToken = (payload: TokenPayload): string => {
 }
 
 export const generateRefreshToken = (payload: TokenPayload): string => {
-    const secret: Secret = process.env.JWT_REFRESH_SECRET || "fallback_refresh_secret"
+    const secret: Secret = process.env.JWT_REFRESH_SECRET || "fallback_refresh_secret";
     const options: SignOptions = {
-        expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN as SignOptions["expiresIn"]) || "7d"
-    }
+        expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN as SignOptions["expiresIn"]) || "7d",
+        jwtid: crypto.randomUUID()
+    };
 
-    return jwt.sign(payload, secret, options)
-}
+    return jwt.sign(payload, secret, options);
+};
 
 export const generateOtpTempToken = (payload: Omit<TokenPayload, "purpose">): string => {
     const secret: Secret = process.env.JWT_ACCESS_SECRET || "fallback_access_secret"

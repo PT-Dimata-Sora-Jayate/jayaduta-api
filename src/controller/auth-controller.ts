@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { AuthService } from '../service/auth-service';
+import AuthService from '../service/auth-service';
 import {VerifyOtpInput, ForgotPasswordInput, VerifyResetOtpInput, ResetPasswordInput, OperatorLoginInput} from "../validation/auth-validation";
 import {loginSchema} from "../validation/auth-validation";
 import { AppError } from "../util/app-error";
@@ -8,7 +8,9 @@ export class AuthController {
     // POST /api/v1/auth/register
     public static async register(req: Request, res: Response, next: NextFunction): Promise<void> {
         try {
-            const user = await AuthService.register(req.body);
+            const user = await AuthService.register({
+                body: req.body
+            });
             res.status(201).json({
                 message: 'Registrasi berhasil. Silahkan masuk menggunakan NIK atau Email anda',
                 data: user,
@@ -21,15 +23,14 @@ export class AuthController {
     // POST /api/v1/auth/login
     public static async login(req: Request, res: Response, next: NextFunction): Promise<void> {
         try {
-            const parsed = loginSchema.parse({
-                identifier: req.body?.identifier,
-                password: req.body?.password,
-                deviceFingerprint: req.header("x-device-fingerprint"),
-                deviceInfo: req.header("user-agent"),
-                ipAddress: req.ip
-            })
-
-            const result = await AuthService.login(parsed)
+            const result = await AuthService.login({
+                body: {
+                    ...req.body,
+                    deviceFingerprint: req.header("x-device-fingerprint"),
+                    deviceInfo: req.header("user-agent"),
+                    ipAddress: req.ip
+                }
+            });
 
             res.status(200).json({
                 message: result.message,
@@ -52,13 +53,13 @@ export class AuthController {
                 return next(new AppError("Sesi verifikasi tidak valid atau telah berakhir, silakan login ulang", 401));
             }
 
-            const body = req.body as VerifyOtpInput;
+            const otpCode = req.body?.otp_code;
 
             const result = await AuthService.verifyOtp({
                 userId: req.user.userId,
-                ...(req.user.purpose ? { purpose: req.user.purpose } : {}),
+                ...(req.user.purpose === "LOGIN_OTP" ? { purpose: req.user.purpose } : {}),
                 deviceFingerprint,
-                otpCode: body.otp_code,
+                otpCode,
                 deviceInfo: req.header("user-agent") ?? null,
                 ipAddress: req.ip ?? null
             });
@@ -96,11 +97,9 @@ export class AuthController {
     // POST /api/v1/users/forgot-password
     public static async forgotPassword(req: Request, res: Response, next: NextFunction): Promise<void> {
         try {
-            const { body } = req as unknown as { body: ForgotPasswordInput["body"] };
+            const email = req.body?.email as string;
 
-            const result = await AuthService.forgotPassword({
-                email: body.email
-            });
+            const result = await AuthService.forgotPassword({email});
 
             res.status(200).json({
                 message: "Kode OTP untuk pengaturan ulang kata sandi telah dikirim ke email Anda",
@@ -114,11 +113,12 @@ export class AuthController {
     // POST /api/v1/auth/verify-reset-otp
     public static async verifyResetOtp(req: Request, res: Response, next: NextFunction): Promise<void> {
         try {
-            const { body } = req as unknown as { body: VerifyResetOtpInput["body"] };
+            const otpSessionId = req.body?.otp_session_id as string;
+            const otpCode = req.body?.otp_code as string;
 
             const result = await AuthService.verifyResetOtp({
-                otpSessionId: body.otp_session_id,
-                otpCode: body.otp_code
+                otpSessionId,
+                otpCode
             });
 
             res.status(200).json({
@@ -133,11 +133,12 @@ export class AuthController {
     // POST /api/v1/auth/reset-password
     public static async resetPassword(req: Request, res: Response, next: NextFunction): Promise<void> {
         try {
-            const { body } = req as unknown as { body: ResetPasswordInput["body"] };
+            const resetToken = req.body?.reset_token as string;
+            const newPassword = req.body?.new_password as string;
 
             await AuthService.resetPassword({
-                resetToken: body.reset_token,
-                newPassword: body.new_password
+                resetToken,
+                newPassword
             });
 
             res.status(200).json({
@@ -151,7 +152,8 @@ export class AuthController {
     // POST /api/v1/auth/operator/login
     public static async operatorLogin(req: Request, res: Response, next: NextFunction): Promise<void> {
         try {
-            const { body } = req as unknown as { body: OperatorLoginInput["body"] };
+            const username = req.body?.username as string;
+            const password = req.body?.password as string;
 
             const rawFingerprint = req.header("x-device-fingerprint")?.trim();
             const userAgent = req.header("user-agent") ?? "unknown-browser";
@@ -161,8 +163,8 @@ export class AuthController {
                 : `${userAgent}::${ipAddress}`;
 
             const result = await AuthService.operatorLogin({
-                username: body.username,
-                password: body.password,
+                username,
+                password,
                 deviceFingerprint,
                 deviceInfo: req.header("user-agent") ?? null,
                 ipAddress: req.ip ?? null

@@ -33,6 +33,15 @@ export const errorHandler = (err: Error, _req: Request, res: Response, _next: Ne
         return;
     }
 
+    if (err instanceof SyntaxError && "status" in err && err.status === 400 && "body" in err) {
+        res.status(400).json({
+            errors: {
+                body: ["Format JSON tidak valid"]
+            }
+        });
+        return;
+    }
+
     if (err instanceof Prisma.PrismaClientKnownRequestError) {
         if (err.code === "P2002") {
             const target = (err.meta?.target as string[]) || [];

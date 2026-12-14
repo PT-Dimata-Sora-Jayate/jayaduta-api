@@ -56,37 +56,38 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-    identifier: z
-        .string("NIK atau Email wajib diisi")
-        .transform((val) => val.trim())
-        .refine(
-            (val) => {
-                if (!val) return false
-                const isNik = nik16Regex.test(val)
-                const isEmail = z.email().safeParse(val.toLowerCase()).success
-                return isNik || isEmail
-            },
-            {
-                message: "NIK atau Email tidak valid (masukkan 16 digit NIK atau alamat Email yang benar)"
-            }
-        ),
-    password: z
-        .string("Kata sandi wajib diisi")
-        .min(1, "Kata sandi wajib diisi"),
-    deviceFingerprint: z
-        .string("X-Device-Fingerprint wajib diisi")
-        .trim()
-        .min(1, "X-Device-Fingerprint wajib diisi"),
-    deviceInfo: z.string().trim().optional(),
-    ipAddress: z.string().trim().optional()
+    body: z.object({
+        identifier: z.string("NIK atau Email wajib diisi").transform((val) => val.trim())
+            .refine(
+                (val) => {
+                    if (!val) return false;
+                    const isNik = nik16Regex.test(val);
+                    const isEmail = z.email().safeParse(val.toLowerCase()).success;
+                    return isNik || isEmail;
+                },
+                {
+                    message: "NIK atau Email tidak valid (masukkan 16 digit NIK atau alamat Email yang benar)",
+                }
+            ),
+        password: z.string("Kata sandi wajib diisi").min(1, "Kata sandi wajib diisi"),
+        deviceFingerprint: z.string("X-Device-Fingerprint wajib diisi").trim()
+            .min(1, "X-Device-Fingerprint wajib diisi"),
+        deviceInfo: z.string().trim().optional(),
+        ipAddress: z.string().trim().optional()
+    }),
+    query: z.object({}).optional(),
+    params: z.object({}).optional()
 });
 
 export const verifyOtpSchema = z.object({
-    otp_code: z
-        .number("Kode OTP harus terdiri dari 6 digit angka")
-        .int("Kode OTP harus terdiri dari 6 digit angka")
-        .min(0, "Kode OTP harus terdiri dari 6 digit angka")
-        .max(999999, "Kode OTP harus terdiri dari 6 digit angka")
+    body: z.object({
+        otp_code: z
+            .string("Kode OTP harus terdiri dari 6 digit angka")
+            .trim()
+            .regex(/^\d{6}$/, "Kode OTP harus terdiri dari 6 digit angka")
+    }),
+    query: z.object({}).optional(),
+    params: z.object({}).optional()
 });
 
 export const forgotPasswordSchema = z.object({
@@ -103,15 +104,8 @@ export const forgotPasswordSchema = z.object({
 
 export const verifyResetOtpSchema = z.object({
     body: z.object({
-        otp_session_id: z
-            .string("Sesi OTP wajib diisi")
-            .trim()
-            .min(1, "Sesi OTP wajib diisi"),
-        otp_code: z
-            .number("Kode OTP wajib diisi")
-            .int("Kode OTP harus terdiri dari 6 digit angka")
-            .min(0, "Kode OTP harus terdiri dari 6 digit angka")
-            .max(999999, "Kode OTP harus terdiri dari 6 digit angka")
+        otp_session_id: z.uuid("Format sesi OTP tidak valid"),
+        otp_code: z.string("Kode OTP wajib diisi").trim().regex(/^\d{6}$/, "Kode OTP harus terdiri dari 6 digit angka")
     })
 });
 

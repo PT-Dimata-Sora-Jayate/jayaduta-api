@@ -3,6 +3,7 @@ import cookieParser from "cookie-parser";
 import {AppError} from "./util/app-error";
 import {errorHandler} from "./middleware/error-handler";
 import authRoute from "./route/auth-route";
+import "dotenv/config";
 
 const app: Application = express();
 
