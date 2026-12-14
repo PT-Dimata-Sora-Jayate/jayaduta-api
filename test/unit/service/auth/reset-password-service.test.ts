@@ -67,7 +67,7 @@ describe("Reset Password Service - Happy Path", () => {
                 where: expect.objectContaining({
                     purpose: OtpPurpose.RESET_PASSWORD,
                     verifiedAt: { not: null },
-                    resetTokenHash: sha256Hex(validToken)
+                    otpHash: sha256Hex(validToken)
                 })
             })
         );
@@ -89,7 +89,7 @@ describe("Reset Password Service - Happy Path", () => {
             expect.objectContaining({
                 where: { id: "otp-reset-1" },
                 data: expect.objectContaining({
-                    resetTokenHash: null
+                    otpHash: ""
                 })
             })
         );

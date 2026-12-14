@@ -58,15 +58,15 @@ describe("Verify Reset Password OTP Service - Happy Path", () => {
                 where: { id: otpSessionId },
                 data: expect.objectContaining({
                     verifiedAt: expect.any(Date),
-                    resetTokenHash: expect.any(String),
-                    resetExpiresAt: expect.any(Date)
+                    otpHash: expect.any(String),
+                    expiresAt: expect.any(Date)
                 })
             })
         );
 
         const updateData = (prisma.otpVerification.update as jest.Mock).mock.calls[0][0].data;
-        expect(updateData.resetTokenHash).toHaveLength(64);
-        expect(updateData.resetTokenHash).toBe(sha256Hex(result.reset_token));
+        expect(updateData.otpHash).toHaveLength(64);
+        expect(updateData.otpHash).toBe(sha256Hex(result.reset_token));
 
         expect(result).toEqual({
             reset_token: expect.any(String),
