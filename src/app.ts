@@ -4,6 +4,8 @@ import cookieParser from "cookie-parser";
 import {AppError} from "./util/app-error";
 import {errorHandler} from "./middleware/error-handler";
 import authRoute from "./route/auth-route";
+import publicRoute from "./route/public-route";
+import citizenRoute from "./route/citizen-route";
 
 const allowedOrigins = (process.env.CORS_ORIGIN ?? "http://localhost:3000")
     .split(",")
@@ -46,6 +48,8 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use("/api/v1/auth", authRoute);
+app.use("/api/v1", publicRoute);         
+app.use("/api/v1/citizen", citizenRoute); 
 
 app.get('/health', (req: Request, res: Response) => {
     res.status(200).json({
