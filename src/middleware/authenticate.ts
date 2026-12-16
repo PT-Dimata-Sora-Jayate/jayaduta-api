@@ -88,12 +88,12 @@ export const authenticate = async (
                 return next(new AppError("Sesi berakhir karena tidak ada aktivitas, silakan login ulang", 401));
             }
 
-            await prisma.userSession.update({
-                where: { id: session.id },
-                data: {
-                    updatedAt: now
-                }
-            });
+            // await prisma.userSession.update({
+            //     where: { id: session.id },
+            //     data: {
+            //         updatedAt: now
+            //     }
+            // });
         }
 
         req.user = {
