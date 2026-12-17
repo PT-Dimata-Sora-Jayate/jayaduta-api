@@ -17,4 +17,19 @@ export class VillageOperatorController {
             next(error);
         }
     }
+
+    static async getAccount(req: Request, res: Response, next: NextFunction): Promise<void> {
+        try {
+            if(!req.user?.userId) return next(new AppError("Sesi telah berakhir. Silahkan login kembali", 401));
+
+            const data = await VillageOperatorService.getAccountSettings(req.user.userId);
+
+            res.status(200).json({
+                message: "Data pengaturan akun berhasil dimuat",
+                data
+            });
+        } catch(error){
+            next(error);
+        }
+    }
 }
