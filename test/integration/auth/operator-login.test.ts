@@ -12,6 +12,9 @@ jest.mock("../../../src/config/prisma", () => ({
             updateMany: jest.fn(),
             create: jest.fn()
         },
+        auditLog: {
+            create: jest.fn()
+        },
         $transaction: jest.fn()
     }
 }));
@@ -22,6 +25,7 @@ describe("POST /api/v1/auth/operator/login", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
         (prisma.$transaction as jest.Mock).mockImplementation(async (callback) => {
             if (typeof callback === "function") {
                 return callback({
@@ -47,7 +51,7 @@ describe("POST /api/v1/auth/operator/login", () => {
             assignedVillages: [
                 {
                     village: {
-                        id: 1,
+                        id: "44444444-4444-4444-8444-444444444444",
                         name: "Delod Peken"
                     }
                 }
@@ -79,12 +83,23 @@ describe("POST /api/v1/auth/operator/login", () => {
                 unit_kerja: "Pemerintah Desa Delod Peken",
                 assigned_villages: [
                     {
-                        id: 1,
+                        id: "44444444-4444-4444-8444-444444444444",
                         name: "Delod Peken"
                     }
                 ]
             }
         });
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: true
+                })
+            })
+        );
     });
 
     it("should return 400 when username or password is missing", async () => {
@@ -97,9 +112,10 @@ describe("POST /api/v1/auth/operator/login", () => {
 
         expect(res.status).toBe(400);
         expect(res.body.errors).toBeDefined();
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
 
-    it("should return 401 when credentials are invalid", async () => {
+    it("should return 401 and record failed audit log when credentials are invalid", async () => {
         (prisma.user.findUnique as jest.Mock).mockResolvedValue(null);
 
         const res = await request(app)
@@ -111,9 +127,57 @@ describe("POST /api/v1/auth/operator/login", () => {
 
         expect(res.status).toBe(401);
         expect(res.body.errors).toBe("Nama pengguna atau kata sandi salah");
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: null,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
-    it("should return 403 when operator account is inactive", async () => {
+    it("should return 401 and record SENSITIF audit log when password is wrong for existing operator", async () => {
+        const passwordHash = await bcrypt.hash("iamgoat", 10);
+
+        (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+            id: userId,
+            role: "OPERATOR_DESA",
+            username: "lionelmessi",
+            fullName: "Lionel Messi",
+            email: "lionelmessi@gmail.com",
+            passwordHash,
+            isActive: true,
+            workUnit: "Pemerintah Desa Delod Peken",
+            assignedVillages: []
+        });
+
+        const res = await request(app)
+            .post("/api/v1/auth/operator/login")
+            .send({
+                username: "lionelmessi",
+                password: "wrongpassword"
+            });
+
+        expect(res.status).toBe(401);
+        expect(res.body.errors).toBe("Nama pengguna atau kata sandi salah");
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
+    });
+
+    it("should return 403 and record SENSITIF audit log when operator account is inactive", async () => {
         const passwordHash = await bcrypt.hash("iamgoat", 10);
 
         (prisma.user.findUnique as jest.Mock).mockResolvedValue({
@@ -137,5 +201,16 @@ describe("POST /api/v1/auth/operator/login", () => {
 
         expect(res.status).toBe(403);
         expect(res.body.errors).toBe("Akun Anda dinonaktifkan, silakan hubungi administrator");
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
     });
 });

@@ -19,6 +19,9 @@ jest.mock("../../../src/config/prisma", () => ({
             findFirst: jest.fn(),
             create: jest.fn(),
             update: jest.fn()
+        },
+        auditLog: {
+            create: jest.fn()
         }
     }
 }));
@@ -45,6 +48,7 @@ describe("POST /api/v1/auth/verify-otp", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should return 200 with access_token, refresh_token, and user on valid OTP", async () => {
@@ -92,6 +96,17 @@ describe("POST /api/v1/auth/verify-otp", () => {
             email: "wayansudarma@gmail.com",
             username: "wayansudarma"
         });
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: true
+                })
+            })
+        );
     });
 
     it("should return 400 when otp_code format is invalid", async () => {
@@ -114,9 +129,10 @@ describe("POST /api/v1/auth/verify-otp", () => {
 
         expect(res.status).toBe(400);
         expect(res.body.errors).toBeDefined();
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
 
-    it("should return 400 when otp_code is incorrect", async () => {
+    it("should return 400 when otp_code is incorrect and record failed audit log", async () => {
         const token = createOtpTempToken(userId, "LOGIN_OTP");
         (prisma.user.findUnique as jest.Mock).mockResolvedValue({
             id: userId,
@@ -147,6 +163,59 @@ describe("POST /api/v1/auth/verify-otp", () => {
 
         expect(res.status).toBe(400);
         expect(res.body.errors).toBe("Kode yang anda masukkan salah, pastikan kode sudah benar");
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
+    });
+
+    it("should return 400 with ANOMALI audit log when OTP attempts have reached the limit", async () => {
+        const token = createOtpTempToken(userId, "LOGIN_OTP");
+        (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+            id: userId,
+            role: "MASYARAKAT",
+            nikEncrypted: encryptText(plainNik),
+            fullName: "I Wayan Sudarma",
+            email: "wayansudarma@gmail.com",
+            username: "wayansudarma",
+            isActive: true
+        });
+
+        (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
+            id: "otp-1",
+            userId,
+            purpose: OtpPurpose.LOGIN_NEW_DEVICE,
+            otpHash: sha256Hex(validOtp),
+            attemptCount: 5,
+            expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+            verifiedAt: null
+        });
+
+        const res = await request(app)
+            .post("/api/v1/auth/verify-otp")
+            .set("Authorization", `Bearer ${token}`)
+            .set("X-Device-Fingerprint", "device-fp-001")
+            .send({ otp_code: validOtp });
+
+        expect(res.status).toBe(400);
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "ANOMALI",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
     it("should return 401 when Authorization token is missing or purpose is invalid", async () => {

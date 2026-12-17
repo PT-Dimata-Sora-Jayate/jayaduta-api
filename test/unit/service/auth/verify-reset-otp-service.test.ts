@@ -9,6 +9,9 @@ jest.mock("../../../../src/config/prisma", () => ({
         otpVerification: {
             findFirst: jest.fn(),
             update: jest.fn()
+        },
+        auditLog: {
+            create: jest.fn()
         }
     }
 }));
@@ -24,6 +27,7 @@ describe("Verify Reset Password OTP Service - Happy Path", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should mark OTP verified, save resetTokenHash & resetExpiresAt, and return reset_token", async () => {
@@ -68,6 +72,18 @@ describe("Verify Reset Password OTP Service - Happy Path", () => {
         expect(updateData.otpHash).toHaveLength(64);
         expect(updateData.otpHash).toBe(sha256Hex(result.reset_token));
 
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: true
+                })
+            })
+        );
+
         expect(result).toEqual({
             reset_token: expect.any(String),
             expires_in_seconds: 600
@@ -83,6 +99,7 @@ describe("Verify Reset Password OTP Service - Error Handling (400)", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should throw 400 when OTP session is not found or already verified", async () => {
@@ -99,6 +116,7 @@ describe("Verify Reset Password OTP Service - Error Handling (400)", () => {
         });
 
         expect(prisma.otpVerification.update).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
 
     it("should throw 400 when OTP is expired", async () => {
@@ -125,7 +143,7 @@ describe("Verify Reset Password OTP Service - Error Handling (400)", () => {
         expect(prisma.otpVerification.update).not.toHaveBeenCalled();
     });
 
-    it("should increment attemptCount and throw 400 when otp_code is incorrect", async () => {
+    it("should increment attemptCount, record SENSITIF audit log, and throw 400 when otp_code is incorrect", async () => {
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
             id: otpSessionId,
             userId,
@@ -153,6 +171,51 @@ describe("Verify Reset Password OTP Service - Error Handling (400)", () => {
                 data: {
                     attemptCount: { increment: 1 }
                 }
+            })
+        );
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
+    });
+
+    it("should record ANOMALI audit log and throw 400 when attemptCount has reached limit", async () => {
+        (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
+            id: otpSessionId,
+            userId,
+            purpose: OtpPurpose.RESET_PASSWORD,
+            otpHash: sha256Hex(validOtp),
+            attemptCount: 5,
+            expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+            verifiedAt: null
+        });
+
+        await expect(
+            AuthService.verifyResetOtp({
+                otpSessionId,
+                otpCode: validOtp
+            })
+        ).rejects.toMatchObject<Partial<AppError>>({
+            message: "Kode yang anda masukkan salah, pastikan kode sudah benar",
+            statusCode: 400
+        });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "ANOMALI",
+                    isSuccess: false
+                })
             })
         );
     });

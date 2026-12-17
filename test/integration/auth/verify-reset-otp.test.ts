@@ -9,6 +9,9 @@ jest.mock("../../../src/config/prisma", () => ({
         otpVerification: {
             findFirst: jest.fn(),
             update: jest.fn()
+        },
+        auditLog: {
+            create: jest.fn()
         }
     }
 }));
@@ -24,6 +27,7 @@ describe("POST /api/v1/auth/verify-reset-otp", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should return 200 with reset_token and expires_in_seconds on valid OTP", async () => {
@@ -54,6 +58,17 @@ describe("POST /api/v1/auth/verify-reset-otp", () => {
             expires_in_seconds: 600
         });
         expect(res.body.data.reset_token.length).toBeGreaterThan(0);
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: true
+                })
+            })
+        );
     });
 
     it("should return 400 when request body fails validation", async () => {
@@ -66,6 +81,7 @@ describe("POST /api/v1/auth/verify-reset-otp", () => {
 
         expect(res.status).toBe(400);
         expect(res.body.errors).toBeDefined();
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
 
     it("should return 400 when OTP is expired", async () => {
@@ -90,7 +106,7 @@ describe("POST /api/v1/auth/verify-reset-otp", () => {
         expect(res.body.errors).toBe("Kode OTP telah kedaluwarsa");
     });
 
-    it("should return 400 when OTP is incorrect", async () => {
+    it("should return 400 and record SENSITIF audit log when OTP is incorrect", async () => {
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
             id: otpSessionId,
             userId,
@@ -111,5 +127,49 @@ describe("POST /api/v1/auth/verify-reset-otp", () => {
 
         expect(res.status).toBe(400);
         expect(res.body.errors).toBe("Kode yang anda masukkan salah, pastikan kode sudah benar");
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
+    });
+
+    it("should return 400 and record ANOMALI audit log when reset OTP attempts have reached the limit", async () => {
+        (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
+            id: otpSessionId,
+            userId,
+            purpose: OtpPurpose.RESET_PASSWORD,
+            otpHash: sha256Hex(validOtp),
+            attemptCount: 5,
+            expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+            verifiedAt: null
+        });
+
+        const res = await request(app)
+            .post("/api/v1/auth/verify-reset-otp")
+            .send({
+                otp_session_id: otpSessionId,
+                otp_code: validOtp
+            });
+
+        expect(res.status).toBe(400);
+        expect(res.body.errors).toBe("Kode yang anda masukkan salah, pastikan kode sudah benar");
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "ANOMALI",
+                    isSuccess: false
+                })
+            })
+        );
     });
 });

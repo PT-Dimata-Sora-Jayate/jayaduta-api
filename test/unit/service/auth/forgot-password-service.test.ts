@@ -14,6 +14,9 @@ jest.mock("../../../../src/config/prisma", () => ({
         },
         otpVerification: {
             create: jest.fn()
+        },
+        auditLog: {
+            create: jest.fn()
         }
     }
 }));
@@ -33,6 +36,7 @@ describe("Forgot Password Service - Happy Path", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should normalize email, create RESET_PASSWORD OTP, send email, and return response payload", async () => {
@@ -82,6 +86,18 @@ describe("Forgot Password Service - Happy Path", () => {
             })
         );
 
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: true
+                })
+            })
+        );
+
         expect(result).toEqual({
             otp_session_id: otpSessionId,
             purpose: "RESET PASSWORD",
@@ -93,11 +109,14 @@ describe("Forgot Password Service - Happy Path", () => {
 });
 
 describe("Forgot Password Service - Error Handling (403, 404 & 500)", () => {
+    const userId = "11111111-1111-1111-1111-111111111111";
+
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
-    it("should throw 404 when email is not registered", async () => {
+    it("should throw 404 and record NORMAL audit log with userId=null when email is not registered", async () => {
         (prisma.user.findUnique as jest.Mock).mockResolvedValue(null);
 
         await expect(
@@ -111,11 +130,22 @@ describe("Forgot Password Service - Error Handling (403, 404 & 500)", () => {
 
         expect(prisma.otpVerification.create).not.toHaveBeenCalled();
         expect(MailService.sendOtpEmail).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: null,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
-    it("should throw 403 when user is inactive", async () => {
+    it("should throw 403 and record SENSITIF audit log when user is inactive", async () => {
         (prisma.user.findUnique as jest.Mock).mockResolvedValue({
-            id: "11111111-1111-1111-1111-111111111111",
+            id: userId,
             email: "wayansudarma@gmail.com",
             isActive: false
         });
@@ -131,13 +161,24 @@ describe("Forgot Password Service - Error Handling (403, 404 & 500)", () => {
 
         expect(prisma.otpVerification.create).not.toHaveBeenCalled();
         expect(MailService.sendOtpEmail).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
-    it("should throw 500 when MailService.sendOtpEmail fails", async () => {
+    it("should throw 500 and record failed audit log when MailService.sendOtpEmail fails", async () => {
         const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
 
         (prisma.user.findUnique as jest.Mock).mockResolvedValue({
-            id: "11111111-1111-1111-1111-111111111111",
+            id: userId,
             email: "wayansudarma@gmail.com",
             isActive: true
         });
@@ -154,6 +195,18 @@ describe("Forgot Password Service - Error Handling (403, 404 & 500)", () => {
             message: "Gagal mengirim kode OTP melalui email, silakan coba lagi",
             statusCode: 500
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
 
         consoleErrorSpy.mockRestore();
     });

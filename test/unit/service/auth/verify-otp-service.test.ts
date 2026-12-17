@@ -18,6 +18,9 @@ jest.mock("../../../../src/config/prisma", () => ({
             findFirst: jest.fn(),
             create: jest.fn(),
             update: jest.fn()
+        },
+        auditLog: {
+            create: jest.fn()
         }
     }
 }));
@@ -37,6 +40,7 @@ describe("Verifikasi OTP Service - Happy Path & Session", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should mark OTP verified, create trusted session when none exists, and return tokens + user", async () => {
@@ -89,6 +93,17 @@ describe("Verifikasi OTP Service - Happy Path & Session", () => {
                     isDeviceTrusted: true,
                     deviceInfo: "Mozilla/5.0",
                     ipAddress: "127.0.0.1"
+                })
+            })
+        );
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: true
                 })
             })
         );
@@ -152,6 +167,7 @@ describe("Verifikasi OTP Service - Happy Path & Session", () => {
             })
         );
         expect(prisma.userSession.create).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -166,6 +182,7 @@ describe("Verifikasi OTP Service - Error Handling (400, 401 & 403)", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should throw 401 when purpose is not LOGIN_OTP or no active OTP record exists", async () => {
@@ -225,7 +242,7 @@ describe("Verifikasi OTP Service - Error Handling (400, 401 & 403)", () => {
         });
     });
 
-    it("should throw 400 and increment attemptCount when OTP code is wrong", async () => {
+    it("should throw 400, increment attemptCount, and record failed audit log when OTP code is wrong", async () => {
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
             id: "otp-wrong",
             userId,
@@ -257,9 +274,20 @@ describe("Verifikasi OTP Service - Error Handling (400, 401 & 403)", () => {
                 data: { attemptCount: { increment: 1 } }
             })
         );
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
-    it("should throw 400 when attemptCount already reached limit", async () => {
+    it("should throw 400 and record ANOMALI audit log when attemptCount already reached limit", async () => {
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
             id: "otp-max",
             userId,
@@ -283,9 +311,21 @@ describe("Verifikasi OTP Service - Error Handling (400, 401 & 403)", () => {
             message: "Batas percobaan kode OTP telah terlampaui, silakan login ulang",
             statusCode: 400
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "ANOMALI",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
-    it("should throw 403 when user is inactive", async () => {
+    it("should throw 403 and record SENSITIF audit log when user is inactive", async () => {
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
             id: "otp-inactive-user",
             userId,
@@ -319,5 +359,17 @@ describe("Verifikasi OTP Service - Error Handling (400, 401 & 403)", () => {
             message: "Akun Anda dinonaktifkan, silakan hubungi administrator",
             statusCode: 403
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
     });
 });
