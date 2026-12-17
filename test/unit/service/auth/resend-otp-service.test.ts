@@ -13,6 +13,9 @@ jest.mock("../../../../src/config/prisma", () => ({
         otpVerification: {
             findFirst: jest.fn(),
             create: jest.fn()
+        },
+        auditLog: {
+            create: jest.fn()
         }
     }
 }));
@@ -36,6 +39,7 @@ describe("Resend OTP Service - Happy Path & Cooldown", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should create new OTP, send email, and return masked_email when no active OTP exists", async () => {
@@ -76,6 +80,18 @@ describe("Resend OTP Service - Happy Path & Cooldown", () => {
                 otpCode: expect.stringMatching(/^\d{6}$/),
                 expiresInSeconds: 300,
                 purpose: OtpPurpose.LOGIN_NEW_DEVICE
+            })
+        );
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: true
+                })
             })
         );
 
@@ -122,10 +138,11 @@ describe("Resend OTP Service - Happy Path & Cooldown", () => {
                 purpose: OtpPurpose.SESSION_EXPIRED
             })
         );
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
         expect(result.otp_channel).toBe("EMAIL");
     });
 
-    it("should throw 429 when resend is requested before 60 seconds cooldown", async () => {
+    it("should throw 429 and record failed audit log when resend is requested before 60 seconds cooldown", async () => {
         const twentySecondsAgo = new Date(Date.now() - 20 * 1000);
 
         (prisma.user.findUnique as jest.Mock).mockResolvedValue({
@@ -151,6 +168,17 @@ describe("Resend OTP Service - Happy Path & Cooldown", () => {
 
         expect(prisma.otpVerification.create).not.toHaveBeenCalled();
         expect(MailService.sendOtpEmail).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
     });
 });
 
@@ -159,6 +187,7 @@ describe("Resend OTP Service - Error Handling (401, 403 & 500)", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should throw 401 when purpose is not LOGIN_OTP or user is not found", async () => {
@@ -184,7 +213,7 @@ describe("Resend OTP Service - Error Handling (401, 403 & 500)", () => {
         });
     });
 
-    it("should throw 403 when user is inactive", async () => {
+    it("should throw 403 and record SENSITIF audit log when user is inactive", async () => {
         (prisma.user.findUnique as jest.Mock).mockResolvedValue({
             id: userId,
             email: "wayansudarma@gmail.com",
@@ -200,9 +229,21 @@ describe("Resend OTP Service - Error Handling (401, 403 & 500)", () => {
             message: "Akun Anda dinonaktifkan, silakan hubungi administrator",
             statusCode: 403
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
-    it("should throw 500 when MailService.sendOtpEmail fails", async () => {
+    it("should throw 500 and record failed audit log when MailService.sendOtpEmail fails", async () => {
         const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
 
         (prisma.user.findUnique as jest.Mock).mockResolvedValue({
@@ -223,6 +264,18 @@ describe("Resend OTP Service - Error Handling (401, 403 & 500)", () => {
             message: "Gagal mengirim kode OTP melalui email, silakan coba lagi",
             statusCode: 500
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
 
         consoleErrorSpy.mockRestore();
     });

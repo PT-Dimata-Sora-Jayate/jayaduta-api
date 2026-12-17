@@ -5,8 +5,10 @@ import { RegisterInput, LoginInput, VerifyOtpInput } from '../validation/auth-va
 import { AppError } from '../util/app-error';
 import { decryptText, encryptText, hashNik } from '../util/crypto-helper';
 import {generateAccessToken, generateOtpTempToken, generateRefreshToken} from "../util/jwt";
-import {OtpPurpose, UserRole} from "@prisma/client";
+import {OtpPurpose, UserRole, AuditRiskLevel} from "@prisma/client";
+import {AuditLogService, maskIdentifier} from "./audit-log-service";
 import { MailService } from "../util/mail-service";
+import {AUDIT_CATEGORIES} from "../util/audit-categories";
 
 const OTP_EXPIRES_IN_SECONDS = 300
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -164,6 +166,12 @@ class AuthService {
         const rawIdentifier = body.identifier.trim();
         const isNik = /^\d{16}$/.test(rawIdentifier);
         const normalizedEmail = rawIdentifier.toLowerCase();
+        const safeIdentifierLabel = maskIdentifier(rawIdentifier);
+        const baseMeta = {
+            moduleName: "Login ke sistem",
+            ipAddress: body.ipAddress ?? null,
+            userAgent: body.deviceInfo ?? null
+        };
 
         const user = await prisma.user.findFirst({
             where: {
@@ -182,16 +190,46 @@ class AuthService {
             }
         });
 
-        if (!user) throw new AppError("NIK/Email atau kata sandi salah", 401);
-
-        const isPasswordValid = await bcrypt.compare(body.password, user.passwordHash);
-        if (!isPasswordValid) throw new AppError("NIK/Email atau kata sandi salah", 401);
-
-        if (!user.isActive) {
-            throw new AppError("Akun Anda dinonaktifkan, silakan hubungi administrator", 403);
+        if (!user) {
+            await AuditLogService.record({
+                ...baseMeta,
+                userId: null,
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.NORMAL,
+                isSuccess: false,
+                description: "Percobaan login masyarakat gagal: akun dengan identitas " + safeIdentifierLabel + " tidak ditemukan"
+            });
+            throw new AppError("NIK/Email atau kata sandi salah", 401);
         }
 
         const now = new Date();
+
+        const isPasswordValid = await bcrypt.compare(body.password, user.passwordHash);
+        if (!isPasswordValid) {
+            const { riskLevel, consecutiveCount } = await AuditLogService.resolvePasswordFailureRiskLevel(user.id, now);
+
+            await AuditLogService.record({
+                ...baseMeta,
+                userId: user.id,
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel,
+                isSuccess: false,
+                description: "Percobaan login masyarakat gagal " + consecutiveCount + "x berturut-turut: kata sandi salah untuk akun " + user.email
+            });
+            throw new AppError("NIK/Email atau kata sandi salah", 401);
+        }
+
+        if (!user.isActive) {
+            await AuditLogService.record({
+                ...baseMeta,
+                userId: user.id,
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.SENSITIF,
+                isSuccess: false,
+                description: "Percobaan login masyarakat ditolak: akun " + user.email + " sedang dinonaktifkan"
+            });
+            throw new AppError("Akun Anda dinonaktifkan, silakan hubungi administrator", 403);
+        }
 
         const latestDeviceSession = await prisma.userSession.findFirst({
             where: {
@@ -249,8 +287,25 @@ class AuthService {
                 });
             } catch (error) {
                 console.error("[AuthService.login] Gagal mengirim email OTP: ", error);
+                await AuditLogService.record({
+                    ...baseMeta,
+                    userId: user.id,
+                    actionCategory: AUDIT_CATEGORIES.AUTH,
+                    riskLevel: AuditRiskLevel.NORMAL,
+                    isSuccess: false,
+                    description: "Gagal mengirim kode OTP email (" + otpPurpose + ") ke " + maskEmail(user.email)
+                });
                 throw new AppError("Gagal mengirim kode OTP melalui email, silakan coba lagi", 500);
             }
+
+            await AuditLogService.record({
+                ...baseMeta,
+                userId: user.id,
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.NORMAL,
+                isSuccess: true,
+                description: "Login masyarakat tervalidasi (" + otpPurpose + "), kode OTP dikirim ke email " + maskEmail(user.email)
+            });
 
             const tempToken = generateOtpTempToken({
                 userId: user.id,
@@ -284,7 +339,7 @@ class AuthService {
                 ipAddress: body.ipAddress ?? null,
                 revokedAt: null,
                 expiresAt: sessionExpiresAt
-            },
+            }
         });
 
         const accessToken = generateAccessToken({
@@ -293,6 +348,15 @@ class AuthService {
         });
 
         const nikPlain = decryptText(user.nikEncrypted);
+
+        await AuditLogService.record({
+            ...baseMeta,
+            userId: user.id,
+            actionCategory: AUDIT_CATEGORIES.AUTH,
+            riskLevel: AuditRiskLevel.NORMAL,
+            isSuccess: true,
+            description: "Masyarakat " + user.fullName + " berhasil login dari perangkat terpercaya"
+        });
 
         return {
             message: "Login berhasil",
@@ -318,6 +382,11 @@ class AuthService {
         }
 
         const now = new Date();
+        const baseMeta = {
+            moduleName: "Verifikasi OTP Login",
+            ipAddress: input.ipAddress ?? null,
+            userAgent: input.deviceInfo ?? null
+        };
 
         const otpRecord = await prisma.otpVerification.findFirst({
             where: {
@@ -341,17 +410,38 @@ class AuthService {
         }
 
         if (otpRecord.attemptCount >= MAX_OTP_ATTEMPTS) {
+            await AuditLogService.record({
+                ...baseMeta,
+                userId: input.userId,
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.ANOMALI,
+                isSuccess: false,
+                description: `Percobaan verifikasi OTP ditolak: batas percobaan (${MAX_OTP_ATTEMPTS}x) telah terlampaui`
+            });
             throw new AppError("Batas percobaan kode OTP telah terlampaui, silakan login ulang", 400);
         }
 
         const submittedOtpHash = hashValue(input.otpCode);
 
         if (submittedOtpHash !== otpRecord.otpHash) {
+            const nextAttemptCount = otpRecord.attemptCount + 1;
             await prisma.otpVerification.update({
                 where: { id: otpRecord.id },
                 data: {
                     attemptCount: { increment: 1 }
                 }
+            });
+
+            await AuditLogService.record({
+                ...baseMeta,
+                userId: input.userId,
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel:
+                    nextAttemptCount >= MAX_OTP_ATTEMPTS
+                        ? AuditRiskLevel.ANOMALI
+                        : AuditRiskLevel.NORMAL,
+                isSuccess: false,
+                description: `Verifikasi kode OTP gagal (percobaan ke-${nextAttemptCount}/${MAX_OTP_ATTEMPTS}): kode OTP tidak sesuai`
             });
             throw new AppError("Kode yang anda masukkan salah, pastikan kode sudah benar", 400);
         }
@@ -374,6 +464,14 @@ class AuthService {
         }
 
         if (!user.isActive) {
+            await AuditLogService.record({
+                ...baseMeta,
+                userId: user.id,
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.SENSITIF,
+                isSuccess: false,
+                description: `Verifikasi OTP ditolak: akun ${user.email} sedang dinonaktifkan`
+            });
             throw new AppError("Akun Anda dinonaktifkan, silakan hubungi administrator", 403);
         }
 
@@ -435,6 +533,15 @@ class AuthService {
 
         const nikPlain = user.nikEncrypted ? decryptText(user.nikEncrypted) : null;
 
+        await AuditLogService.record({
+            ...baseMeta,
+            userId: user.id,
+            actionCategory: AUDIT_CATEGORIES.AUTH,
+            riskLevel: AuditRiskLevel.NORMAL,
+            isSuccess: true,
+            description: `Verifikasi OTP berhasil dan perangkat ditandai terpercaya untuk akun ${user.email}`
+        });
+
         return {
             access_token: accessToken,
             refresh_token: refreshToken,
@@ -468,6 +575,14 @@ class AuthService {
         }
 
         if (!user.isActive) {
+            await AuditLogService.record({
+                userId: user.id,
+                moduleName: "Kirim Ulang OTP Login",
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.SENSITIF,
+                isSuccess: false,
+                description: `Permintaan kirim ulang OTP ditolak: akun ${user.email} sedang dinonaktifkan`
+            });
             throw new AppError("Akun Anda dinonaktifkan, silakan hubungi administrator", 403);
         }
 
@@ -494,6 +609,14 @@ class AuthService {
         if (latestOtp) {
             const elapsedSeconds = Math.floor((now.getTime() - latestOtp.createdAt.getTime()) / 1000);
             if (elapsedSeconds < RESEND_COOLDOWN_SECONDS) {
+                await AuditLogService.record({
+                    userId: user.id,
+                    moduleName: "Kirim Ulang OTP Login",
+                    actionCategory: AUDIT_CATEGORIES.AUTH,
+                    riskLevel: AuditRiskLevel.NORMAL,
+                    isSuccess: false,
+                    description: `Permintaan kirim ulang OTP terlalu cepat (cooldown ${RESEND_COOLDOWN_SECONDS} detik) untuk akun ${maskEmail(user.email)}`
+                });
                 throw new AppError(
                     "Mohon tunggu " + RESEND_COOLDOWN_SECONDS + " detik sebelum meminta kirim ulang kode OTP",
                     429
@@ -526,8 +649,25 @@ class AuthService {
             });
         } catch (error) {
             console.error("[AuthService.resendOtp] Gagal mengirim email OTP: ", error);
+            await AuditLogService.record({
+                userId: user.id,
+                moduleName: "Kirim Ulang OTP Login",
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.NORMAL,
+                isSuccess: false,
+                description: `Gagal mengirim ulang kode OTP email (${otpPurpose}) ke ${maskEmail(user.email)}`
+            });
             throw new AppError("Gagal mengirim kode OTP melalui email, silakan coba lagi", 500);
         }
+
+        await AuditLogService.record({
+            userId: user.id,
+            moduleName: "Kirim Ulang OTP Login",
+            actionCategory: AUDIT_CATEGORIES.AUTH,
+            riskLevel: AuditRiskLevel.NORMAL,
+            isSuccess: true,
+            description: `Kode OTP baru (${otpPurpose}) berhasil dikirim ulang ke email ${maskEmail(user.email)}`
+        });
 
         return {
             otp_channel: "EMAIL",
@@ -538,6 +678,7 @@ class AuthService {
 
     public static async forgotPassword(input: ForgotPasswordServiceInput) {
         const normalizedEmail = input.email.trim().toLowerCase();
+        const safeEmailLabel = maskIdentifier(normalizedEmail);
 
         const user = await prisma.user.findUnique({
             where: { email: normalizedEmail },
@@ -548,9 +689,29 @@ class AuthService {
             }
         });
 
-        if (!user) throw new AppError("Email tidak terdaftar dalam sistem", 404);
+        if (!user) {
+            await AuditLogService.record({
+                userId: null,
+                moduleName: "Lupa Kata Sandi",
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.NORMAL,
+                isSuccess: false,
+                description: `Permintaan lupa kata sandi gagal: email ${safeEmailLabel} tidak terdaftar`
+            });
+            throw new AppError("Email tidak terdaftar dalam sistem", 404);
+        }
 
-        if (!user.isActive) throw new AppError("Akun Anda dinonaktifkan, silakan hubungi administrator", 403);
+        if (!user.isActive) {
+            await AuditLogService.record({
+                userId: user.id,
+                moduleName: "Lupa Kata Sandi",
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.SENSITIF,
+                isSuccess: false,
+                description: `Permintaan lupa kata sandi ditolak: akun ${maskEmail(user.email)} sedang dinonaktifkan`
+            });
+            throw new AppError("Akun Anda dinonaktifkan, silakan hubungi administrator", 403);
+        }
 
         const now = new Date();
         const otpCode = generateOtp6Digit();
@@ -580,12 +741,29 @@ class AuthService {
             });
         } catch (error) {
             console.error("[AuthService.forgotPassword] Gagal mengirim email OTP: ", error);
+            await AuditLogService.record({
+                userId: user.id,
+                moduleName: "Lupa Kata Sandi",
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.NORMAL,
+                isSuccess: false,
+                description: `Gagal mengirim kode OTP reset kata sandi ke email ${maskEmail(user.email)}`
+            });
             throw new AppError("Gagal mengirim kode OTP melalui email, silakan coba lagi", 500);
         }
 
+        await AuditLogService.record({
+            userId: user.id,
+            moduleName: "Lupa Kata Sandi",
+            actionCategory: AUDIT_CATEGORIES.AUTH,
+            riskLevel: AuditRiskLevel.SENSITIF,
+            isSuccess: true,
+            description: `Kode OTP reset kata sandi dikirim ke email ${maskEmail(user.email)}`
+        });
+
         return {
             otp_session_id: otpRecord.id,
-            purpose:"RESET PASSWORD",
+            purpose: "RESET PASSWORD",
             channel: "EMAIL",
             email_masked: maskEmail(user.email),
             expires_in_seconds: OTP_EXPIRES_IN_SECONDS
@@ -612,17 +790,38 @@ class AuthService {
         }
 
         if (otpRecord.attemptCount >= MAX_OTP_ATTEMPTS) {
+            await AuditLogService.record({
+                userId: otpRecord.userId,
+                moduleName: "Verifikasi OTP Reset Kata Sandi",
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.ANOMALI,
+                isSuccess: false,
+                description: `Percobaan verifikasi OTP reset kata sandi ditolak: batas percobaan (${MAX_OTP_ATTEMPTS}x) telah terlampaui`
+            });
             throw new AppError("Kode yang anda masukkan salah, pastikan kode sudah benar", 400);
         }
 
         const submittedOtpHash = hashValue(input.otpCode.trim());
 
         if (submittedOtpHash !== otpRecord.otpHash) {
+            const nextAttemptCount = otpRecord.attemptCount + 1;
             await prisma.otpVerification.update({
                 where: { id: otpRecord.id },
                 data: {
                     attemptCount: { increment: 1 }
                 }
+            });
+
+            await AuditLogService.record({
+                userId: otpRecord.userId,
+                moduleName: "Verifikasi OTP Reset Kata Sandi",
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel:
+                    nextAttemptCount >= MAX_OTP_ATTEMPTS
+                        ? AuditRiskLevel.ANOMALI
+                        : AuditRiskLevel.SENSITIF,
+                isSuccess: false,
+                description: `Verifikasi OTP reset kata sandi gagal (percobaan ke-${nextAttemptCount}/${MAX_OTP_ATTEMPTS}): kode OTP tidak sesuai`
             });
             throw new AppError("Kode yang anda masukkan salah, pastikan kode sudah benar", 400);
         }
@@ -638,6 +837,15 @@ class AuthService {
                 otpHash: resetTokenHash,
                 expiresAt: resetExpiresAt
             }
+        });
+
+        await AuditLogService.record({
+            userId: otpRecord.userId,
+            moduleName: "Verifikasi OTP Reset Kata Sandi",
+            actionCategory: AUDIT_CATEGORIES.AUTH,
+            riskLevel: AuditRiskLevel.SENSITIF,
+            isSuccess: true,
+            description: `Verifikasi OTP reset kata sandi berhasil dan token reset diterbitkan`
         });
 
         return {
@@ -663,6 +871,14 @@ class AuthService {
         });
 
         if (!otpRecord || !otpRecord.expiresAt || otpRecord.expiresAt <= now) {
+            await AuditLogService.record({
+                userId: otpRecord?.userId ?? null,
+                moduleName: "Reset Kata Sandi",
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.SENSITIF,
+                isSuccess: false,
+                description: "Percobaan reset kata sandi gagal: token reset tidak valid atau sudah kedaluwarsa"
+            });
             throw new AppError("Token reset kata sandi tidak valid atau sudah kedaluwarsa", 401);
         }
 
@@ -675,10 +891,26 @@ class AuthService {
         });
 
         if (!user) {
+            await AuditLogService.record({
+                userId: otpRecord.userId,
+                moduleName: "Reset Kata Sandi",
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.SENSITIF,
+                isSuccess: false,
+                description: "Percobaan reset kata sandi gagal: pengguna tidak ditemukan"
+            });
             throw new AppError("Token reset kata sandi tidak valid atau sudah kedaluwarsa", 401);
         }
 
         if (!user.isActive) {
+            await AuditLogService.record({
+                userId: user.id,
+                moduleName: "Reset Kata Sandi",
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.SENSITIF,
+                isSuccess: false,
+                description: "Reset kata sandi ditolak: akun sedang dinonaktifkan"
+            });
             throw new AppError("Akun Anda dinonaktifkan, silakan hubungi administrator", 403);
         }
 
@@ -708,10 +940,25 @@ class AuthService {
                 }
             })
         ]);
+
+        await AuditLogService.record({
+            userId: user.id,
+            moduleName: "Reset Kata Sandi",
+            actionCategory: AUDIT_CATEGORIES.AUTH,
+            riskLevel: AuditRiskLevel.SENSITIF,
+            isSuccess: true,
+            description: "Kata sandi berhasil diperbarui melalui reset token dan seluruh sesi aktif dicabut"
+        });
     }
 
     public static async operatorLogin(input: OperatorLoginServiceInput) {
         const normalizedUsername = input.username.trim().toLowerCase();
+        const safeUsernameLabel = maskIdentifier(normalizedUsername);
+        const baseMeta = {
+            moduleName: "Login Operator",
+            ipAddress: input.ipAddress ?? null,
+            userAgent: input.deviceInfo ?? null
+        };
 
         const user = await prisma.user.findUnique({
             where: { username: normalizedUsername },
@@ -738,15 +985,41 @@ class AuthService {
         });
 
         if (!user || !ALLOWED_OPERATOR_ROLES.includes(user.role)) {
+            await AuditLogService.record({
+                ...baseMeta,
+                userId: user?.id ?? null,
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: user ? AuditRiskLevel.SENSITIF : AuditRiskLevel.NORMAL,
+                isSuccess: false,
+                description: user
+                    ? `Percobaan login operator ditolak: role ${user.role} tidak diizinkan untuk ${safeUsernameLabel}`
+                    : `Percobaan login operator gagal: username ${safeUsernameLabel} tidak ditemukan`
+            });
             throw new AppError("Nama pengguna atau kata sandi salah", 401);
         }
 
         const isPasswordValid = await bcrypt.compare(input.password, user.passwordHash);
         if (!isPasswordValid) {
+            await AuditLogService.record({
+                ...baseMeta,
+                userId: user.id,
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.SENSITIF,
+                isSuccess: false,
+                description: `Percobaan login operator gagal: kata sandi tidak sesuai untuk akun ${user.username}`
+            });
             throw new AppError("Nama pengguna atau kata sandi salah", 401);
         }
 
         if (!user.isActive) {
+            await AuditLogService.record({
+                ...baseMeta,
+                userId: user.id,
+                actionCategory: AUDIT_CATEGORIES.AUTH,
+                riskLevel: AuditRiskLevel.SENSITIF,
+                isSuccess: false,
+                description: `Login operator ditolak: akun ${user.username} sedang dinonaktifkan`
+            });
             throw new AppError("Akun Anda dinonaktifkan, silakan hubungi administrator", 403);
         }
 
@@ -791,6 +1064,15 @@ class AuthService {
             userId: user.id,
             role: user.role,
             sessionId: newSession.id
+        });
+
+        await AuditLogService.record({
+            ...baseMeta,
+            userId: user.id,
+            actionCategory: AUDIT_CATEGORIES.AUTH,
+            riskLevel: AuditRiskLevel.NORMAL,
+            isSuccess: true,
+            description: `Login operator berhasil untuk akun ${user.username} (sesi aktif sebelumnya dicabut)`
         });
 
         return {

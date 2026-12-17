@@ -17,6 +17,9 @@ jest.mock("../../../src/config/prisma", () => ({
         userSession: {
             updateMany: jest.fn()
         },
+        auditLog: {
+            create: jest.fn()
+        },
         $transaction: jest.fn()
     }
 }));
@@ -31,6 +34,7 @@ describe("POST /api/v1/auth/reset-password", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
         (prisma.$transaction as jest.Mock).mockImplementation(async (ops: unknown[]) => {
             if (Array.isArray(ops)) {
                 return Promise.all(ops);
@@ -39,12 +43,12 @@ describe("POST /api/v1/auth/reset-password", () => {
         });
     });
 
-    it("should return 200 and update password when request is valid", async () => {
+    it("should return 200, update password, and record SENSITIF audit log when request is valid", async () => {
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
             id: "otp-reset-1",
             userId,
             purpose: OtpPurpose.RESET_PASSWORD,
-            resetTokenHash: sha256Hex(validToken),
+            otpHash: sha256Hex(validToken),
             expiresAt: new Date(Date.now() + 10 * 60 * 1000),
             verifiedAt: new Date()
         });
@@ -68,6 +72,17 @@ describe("POST /api/v1/auth/reset-password", () => {
         expect(res.body.message).toBe(
             "Kata sandi berhasil diperbarui. Silahkan masuk menggunakan kata sandi baru Anda"
         );
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: true
+                })
+            })
+        );
     });
 
     it("should return 400 when validation fails", async () => {
@@ -81,9 +96,10 @@ describe("POST /api/v1/auth/reset-password", () => {
 
         expect(res.status).toBe(400);
         expect(res.body.errors).toBeDefined();
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
 
-    it("should return 401 when reset_token is invalid or expired", async () => {
+    it("should return 401 and record SENSITIF audit log when reset_token is invalid or expired", async () => {
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue(null);
 
         const res = await request(app)
@@ -97,6 +113,17 @@ describe("POST /api/v1/auth/reset-password", () => {
         expect(res.status).toBe(401);
         expect(res.body.errors).toBe(
             "Token reset kata sandi tidak valid atau sudah kedaluwarsa"
+        );
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: null,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
         );
     });
 });

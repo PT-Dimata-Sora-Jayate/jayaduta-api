@@ -17,6 +17,10 @@ jest.mock("../../../../src/config/prisma", () => ({
         },
         otpVerification: {
             create: jest.fn()
+        },
+        auditLog: {
+            create: jest.fn(),
+            findMany: jest.fn()
         }
     }
 }));
@@ -26,6 +30,8 @@ jest.mock("../../../../src/util/mail-service", () => ({
         sendOtpEmail: jest.fn()
     }
 }));
+
+const testUserId = "11111111-1111-1111-1111-111111111111";
 
 describe("Autentikasi Gagal (401 & 403)", () => {
     const plainNik = "5102933980000271";
@@ -39,9 +45,11 @@ describe("Autentikasi Gagal (401 & 403)", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
+        (prisma.auditLog.findMany as jest.Mock).mockResolvedValue([]);
     });
 
-    it("should throw 401 when user with role MASYARAKAT is not found", async () => {
+    it("should throw 401 and record NORMAL audit log with userId=null when user with role MASYARAKAT is not found", async () => {
         (prisma.user.findFirst as jest.Mock).mockResolvedValue(null);
 
         await expect(
@@ -65,11 +73,22 @@ describe("Autentikasi Gagal (401 & 403)", () => {
                 }
             })
         );
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: null,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
-    it("should throw 401 when password is invalid", async () => {
+    it("should throw 401 and record NORMAL audit log when password is invalid within threshold", async () => {
         (prisma.user.findFirst as jest.Mock).mockResolvedValue({
-            id: "11111111-1111-1111-1111-111111111111",
+            id: testUserId,
             role: "MASYARAKAT",
             nikEncrypted: encryptText(plainNik),
             email: "wayansudarma@gmail.com",
@@ -78,6 +97,11 @@ describe("Autentikasi Gagal (401 & 403)", () => {
             passwordHash: hashedPassword,
             isActive: true
         });
+
+        (prisma.auditLog.findMany as jest.Mock).mockResolvedValue([
+            { isSuccess: false, description: "Percobaan login masyarakat gagal (2x beruntun): kata sandi salah" },
+            { isSuccess: false, description: "Percobaan login masyarakat gagal (1x beruntun): kata sandi salah" }
+        ]);
 
         await expect(
             AuthService.login({
@@ -91,11 +115,70 @@ describe("Autentikasi Gagal (401 & 403)", () => {
             message: "NIK/Email atau kata sandi salah",
             statusCode: 401
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: testUserId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
-    it("should throw 403 when user account is inactive", async () => {
+    it("should throw 401 and record ANOMALI audit log when consecutive wrong passwords exceed 5 attempts", async () => {
         (prisma.user.findFirst as jest.Mock).mockResolvedValue({
-            id: "11111111-1111-1111-1111-111111111111",
+            id: testUserId,
+            role: "MASYARAKAT",
+            nikEncrypted: encryptText(plainNik),
+            email: "wayansudarma@gmail.com",
+            username: "wayansudarma",
+            fullName: "I Wayan Sudarma",
+            passwordHash: hashedPassword,
+            isActive: true
+        });
+
+        // 5 kegagalan sebelumnya + percobaan saat ini = 6x beruntun (> 5)
+        (prisma.auditLog.findMany as jest.Mock).mockResolvedValue([
+            { isSuccess: false, description: "Percobaan login masyarakat gagal (5x beruntun): kata sandi salah" },
+            { isSuccess: false, description: "Percobaan login masyarakat gagal (4x beruntun): kata sandi salah" },
+            { isSuccess: false, description: "Percobaan login masyarakat gagal (3x beruntun): kata sandi salah" },
+            { isSuccess: false, description: "Percobaan login masyarakat gagal (2x beruntun): kata sandi salah" },
+            { isSuccess: false, description: "Percobaan login masyarakat gagal (1x beruntun): kata sandi salah" }
+        ]);
+
+        await expect(
+            AuthService.login({
+                body: {
+                    identifier: "wayansudarma@gmail.com",
+                    password: "wrong-password",
+                    deviceFingerprint: "device-fp-001"
+                }
+            })
+        ).rejects.toMatchObject<Partial<AppError>>({
+            message: "NIK/Email atau kata sandi salah",
+            statusCode: 401
+        });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: testUserId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "ANOMALI",
+                    isSuccess: false
+                })
+            })
+        );
+    });
+
+    it("should throw 403 and record SENSITIF audit log when user account is inactive", async () => {
+        (prisma.user.findFirst as jest.Mock).mockResolvedValue({
+            id: testUserId,
             role: "MASYARAKAT",
             nikEncrypted: encryptText(plainNik),
             email: "wayansudarma@gmail.com",
@@ -119,6 +202,17 @@ describe("Autentikasi Gagal (401 & 403)", () => {
         });
 
         expect(prisma.userSession.findFirst).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: testUserId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
     });
 });
 
@@ -134,13 +228,15 @@ describe("Sesi Kedaluwarsa & Kegagalan Kirim OTP", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
+        (prisma.auditLog.findMany as jest.Mock).mockResolvedValue([]);
     });
 
     it("should create OTP with SESSION_EXPIRED purpose when trusted session has expired", async () => {
         const pastDate = new Date(Date.now() - 60 * 60 * 1000);
 
         (prisma.user.findFirst as jest.Mock).mockResolvedValue({
-            id: "11111111-1111-1111-1111-111111111111",
+            id: testUserId,
             role: "MASYARAKAT",
             nikEncrypted: encryptText(plainNik),
             email: "wayansudarma@gmail.com",
@@ -182,13 +278,14 @@ describe("Sesi Kedaluwarsa & Kegagalan Kirim OTP", () => {
                 purpose: OtpPurpose.SESSION_EXPIRED
             })
         );
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
     });
 
-    it("should throw 500 when MailService.sendOtpEmail fails", async () => {
+    it("should throw 500 and record failed audit log when MailService.sendOtpEmail fails", async () => {
         const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
 
         (prisma.user.findFirst as jest.Mock).mockResolvedValue({
-            id: "11111111-1111-1111-1111-111111111111",
+            id: testUserId,
             role: "MASYARAKAT",
             nikEncrypted: encryptText(plainNik),
             email: "wayansudarma@gmail.com",
@@ -214,6 +311,18 @@ describe("Sesi Kedaluwarsa & Kegagalan Kirim OTP", () => {
             message: "Gagal mengirim kode OTP melalui email, silakan coba lagi",
             statusCode: 500
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: testUserId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
 
         consoleErrorSpy.mockRestore();
     });

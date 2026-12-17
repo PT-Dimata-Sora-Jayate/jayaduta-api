@@ -12,6 +12,9 @@ jest.mock("../../../../src/config/prisma", () => ({
             updateMany: jest.fn(),
             create: jest.fn()
         },
+        auditLog: {
+            create: jest.fn()
+        },
         $transaction: jest.fn()
     }
 }));
@@ -22,6 +25,7 @@ describe("Operator Login Service - Happy Path & Single Session", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
         (prisma.$transaction as jest.Mock).mockImplementation(async (callback) => {
             if (typeof callback === "function") {
                 return callback({
@@ -32,7 +36,7 @@ describe("Operator Login Service - Happy Path & Single Session", () => {
         });
     });
 
-    it("should revoke previous sessions, create new session, and return tokens & operator profile", async () => {
+    it("should revoke previous sessions, create new session, return tokens & operator profile, and record NORMAL audit log", async () => {
         const passwordHash = await bcrypt.hash("iamgoat", 10);
 
         (prisma.user.findUnique as jest.Mock).mockResolvedValue({
@@ -94,6 +98,18 @@ describe("Operator Login Service - Happy Path & Single Session", () => {
             })
         );
 
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: true
+                })
+            })
+        );
+
         expect(result).toEqual({
             access_token: expect.any(String),
             refresh_token: expect.any(String),
@@ -121,6 +137,7 @@ describe("Operator Login Service - Error Handling (401 & 403)", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should throw 401 when user is not found, role is not operator, or password is wrong", async () => {
@@ -138,6 +155,21 @@ describe("Operator Login Service - Error Handling (401 & 403)", () => {
             message: "Nama pengguna atau kata sandi salah",
             statusCode: 401
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: null,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
+
+        jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
 
         const passwordHash = await bcrypt.hash("iamgoat", 10);
 
@@ -166,6 +198,21 @@ describe("Operator Login Service - Error Handling (401 & 403)", () => {
             statusCode: 401
         });
 
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
+
+        jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
+
         (prisma.user.findUnique as jest.Mock).mockResolvedValue({
             id: userId,
             role: "OPERATOR_DESA",
@@ -190,9 +237,21 @@ describe("Operator Login Service - Error Handling (401 & 403)", () => {
             message: "Nama pengguna atau kata sandi salah",
             statusCode: 401
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
-    it("should throw 403 when operator account is inactive", async () => {
+    it("should throw 403 and record SENSITIF audit log when operator account is inactive", async () => {
         const passwordHash = await bcrypt.hash("iamgoat", 10);
 
         (prisma.user.findUnique as jest.Mock).mockResolvedValue({
@@ -219,6 +278,18 @@ describe("Operator Login Service - Error Handling (401 & 403)", () => {
             message: "Akun Anda dinonaktifkan, silakan hubungi administrator",
             statusCode: 403
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
     });
 });
 
@@ -228,6 +299,7 @@ describe("Operator Login Service - Lowercase Username & Single Session Enforceme
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
         (prisma.$transaction as jest.Mock).mockImplementation(async (callback) => {
             if (typeof callback === "function") {
                 return callback({
@@ -279,5 +351,6 @@ describe("Operator Login Service - Lowercase Username & Single Session Enforceme
                 })
             })
         );
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
     });
 });

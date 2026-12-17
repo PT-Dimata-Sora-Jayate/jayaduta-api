@@ -18,6 +18,9 @@ jest.mock("../../../../src/config/prisma", () => ({
         userSession: {
             updateMany: jest.fn()
         },
+        auditLog: {
+            create: jest.fn()
+        },
         $transaction: jest.fn()
     }
 }));
@@ -32,6 +35,7 @@ describe("Reset Password Service - Happy Path", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
         (prisma.$transaction as jest.Mock).mockImplementation(async (ops: unknown[]) => {
             if (Array.isArray(ops)) {
                 return Promise.all(ops);
@@ -40,12 +44,12 @@ describe("Reset Password Service - Happy Path", () => {
         });
     });
 
-    it("should hash new password, update user, invalidate OTP token, and revoke active sessions", async () => {
+    it("should hash new password, update user, invalidate OTP token, revoke active sessions, and record SENSITIF audit log", async () => {
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
             id: "otp-reset-1",
             userId,
             purpose: OtpPurpose.RESET_PASSWORD,
-            resetTokenHash: sha256Hex(validToken),
+            otpHash: sha256Hex(validToken),
             expiresAt: new Date(Date.now() + 10 * 60 * 1000),
             verifiedAt: new Date()
         });
@@ -105,6 +109,18 @@ describe("Reset Password Service - Happy Path", () => {
                 })
             })
         );
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: true
+                })
+            })
+        );
     });
 });
 
@@ -114,6 +130,7 @@ describe("Reset Password Service - Error Handling (401 & 403)", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should throw 401 when reset token prefix is invalid, record not found, or expired", async () => {
@@ -127,6 +144,8 @@ describe("Reset Password Service - Error Handling (401 & 403)", () => {
             statusCode: 401
         });
 
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
+
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue(null);
 
         await expect(
@@ -139,11 +158,26 @@ describe("Reset Password Service - Error Handling (401 & 403)", () => {
             statusCode: 401
         });
 
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId: null,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
+
+        jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
+
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
             id: "otp-reset-1",
             userId,
             purpose: OtpPurpose.RESET_PASSWORD,
-            resetTokenHash: sha256Hex(validToken),
+            otpHash: sha256Hex(validToken),
             expiresAt: new Date(Date.now() - 10 * 1000),
             verifiedAt: new Date()
         });
@@ -157,14 +191,26 @@ describe("Reset Password Service - Error Handling (401 & 403)", () => {
             message: "Token reset kata sandi tidak valid atau sudah kedaluwarsa",
             statusCode: 401
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
-    it("should throw 403 when user is inactive", async () => {
+    it("should throw 403 and record SENSITIF audit log when user is inactive", async () => {
         (prisma.otpVerification.findFirst as jest.Mock).mockResolvedValue({
             id: "otp-reset-1",
             userId,
             purpose: OtpPurpose.RESET_PASSWORD,
-            resetTokenHash: sha256Hex(validToken),
+            otpHash: sha256Hex(validToken),
             expiresAt: new Date(Date.now() + 10 * 60 * 1000),
             verifiedAt: new Date()
         });
@@ -182,5 +228,17 @@ describe("Reset Password Service - Error Handling (401 & 403)", () => {
             message: "Akun Anda dinonaktifkan, silakan hubungi administrator",
             statusCode: 403
         });
+
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "SENSITIF",
+                    isSuccess: false
+                })
+            })
+        );
     });
 });

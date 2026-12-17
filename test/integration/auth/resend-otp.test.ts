@@ -13,6 +13,9 @@ jest.mock("../../../src/config/prisma", () => ({
         otpVerification: {
             findFirst: jest.fn(),
             create: jest.fn()
+        },
+        auditLog: {
+            create: jest.fn()
         }
     }
 }));
@@ -35,6 +38,7 @@ describe("POST /api/v1/auth/resend-otp", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({});
     });
 
     it("should return 200 and resend OTP via EMAIL when cooldown is satisfied", async () => {
@@ -61,6 +65,17 @@ describe("POST /api/v1/auth/resend-otp", () => {
             masked_email: expect.stringContaining("@gmail.com"),
             expires_in_seconds: 300
         });
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: true
+                })
+            })
+        );
     });
 
     it("should return 429 when resend is requested within 60 seconds cooldown", async () => {
@@ -85,6 +100,17 @@ describe("POST /api/v1/auth/resend-otp", () => {
 
         expect(res.status).toBe(429);
         expect(res.body.errors).toBe("Mohon tunggu 60 detik sebelum meminta kirim ulang kode OTP");
+        expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+        expect(prisma.auditLog.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    userId,
+                    actionCategory: "Autentikasi & Sesi",
+                    riskLevel: "NORMAL",
+                    isSuccess: false
+                })
+            })
+        );
     });
 
     it("should return 401 when Authorization token is missing or purpose is not LOGIN_OTP", async () => {
@@ -111,5 +137,6 @@ describe("POST /api/v1/auth/resend-otp", () => {
         expect(resWrongPurpose.body.errors).toBe(
             "Sesi verifikasi tidak valid atau telah berakhir, silakan login ulang"
         );
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
 });
