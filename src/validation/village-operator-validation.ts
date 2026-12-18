@@ -39,3 +39,19 @@ export const updateAccountProfileSchema = z.object({
     query: z.object({}).optional(),
     params: z.object({}).optional()
 });
+
+export const updateNotificationPreferencesSchema = z.object({
+    body: z.object({
+        preferences: z.object(
+            {
+                preference_id: z.string().uuid("Nilai preferensi notifikasi tidak valid"),
+                is_enabled: z.boolean()
+            },
+            {
+                error: "Nilai preferensi notifikasi tidak valid"
+            }
+        )
+    }),
+    query: z.object({}).optional(),
+    params: z.object({}).optional()
+});

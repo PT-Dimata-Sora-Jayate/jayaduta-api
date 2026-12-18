@@ -63,4 +63,36 @@ export class VillageOperatorController {
             next(error);
         }
     }
+
+    static async updateNotificationPreferences(req: Request, res: Response, next: NextFunction): Promise<void> {
+        try {
+            if (!req.user?.userId) {
+                return next(new AppError("Sesi telah berakhir. Silahkan login kembali", 401));
+            }
+
+            const body = (req.body ?? {}) as {
+                preferences: {
+                    preference_id: string
+                    is_enabled: boolean
+                }
+            };
+
+            const data = await VillageOperatorService.updateNotificationPreference(
+                req.user.userId,
+                {
+                    preferenceId: body.preferences.preference_id,
+                    isEnabled: body.preferences.is_enabled,
+                    ipAddress: req.ip ?? null,
+                    userAgent: req.header("user-agent") ?? null
+                }
+            );
+
+            res.status(200).json({
+                message: "Preferensi notifikasi berhasil diperbarui",
+                data
+            });
+        } catch (error) {
+            next(error);
+        }
+    }
 }

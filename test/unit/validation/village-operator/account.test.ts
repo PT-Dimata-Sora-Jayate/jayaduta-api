@@ -1,5 +1,6 @@
 import { ZodError } from "zod";
 import { updateAccountProfileSchema } from "../../../../src/validation/village-operator-validation";
+import { updateNotificationPreferencesSchema } from "../../../../src/validation/village-operator-validation";
 
 describe("updateAccountProfileSchema", () => {
     it("should pass when email, phone_number, and optional avatar are valid", () => {
@@ -133,6 +134,102 @@ describe("updateAccountProfileSchema", () => {
                 result.error.issues.some(
                     (i) => i.message === "Format foto profil harus berupa JPG, JPEG, atau PNG"
                 )
+            ).toBe(true);
+        }
+    });
+});
+
+describe("updateNotificationPreferencesSchema", () => {
+    const validPreferenceId = "55555555-5555-4555-8555-555555555551";
+
+    it("should pass when preferences object has valid UUID and boolean is_enabled", () => {
+        const result = updateNotificationPreferencesSchema.safeParse({
+            body: {
+                preferences: {
+                    preference_id: validPreferenceId,
+                    is_enabled: true
+                }
+            },
+            query: {},
+            params: {}
+        });
+
+        expect(result.success).toBe(true);
+        if (result.success) {
+            expect(result.data.body.preferences).toEqual({
+                preference_id: validPreferenceId,
+                is_enabled: true
+            });
+        }
+    });
+
+    it("should fail when preferences object is missing or not an object", () => {
+        const missingResult = updateNotificationPreferencesSchema.safeParse({
+            body: {}
+        });
+
+        const invalidTypeResult = updateNotificationPreferencesSchema.safeParse({
+            body: {
+                preferences: "invalid"
+            }
+        });
+
+        expect(missingResult.success).toBe(false);
+        if (!missingResult.success) {
+            expect(missingResult.error).toBeInstanceOf(ZodError);
+            expect(
+                missingResult.error.issues.some(
+                    (i) => i.message === "Nilai preferensi notifikasi tidak valid"
+                )
+            ).toBe(true);
+        }
+
+        expect(invalidTypeResult.success).toBe(false);
+        if (!invalidTypeResult.success) {
+            expect(
+                invalidTypeResult.error.issues.some(
+                    (i) => i.message === "Nilai preferensi notifikasi tidak valid"
+                )
+            ).toBe(true);
+        }
+    });
+
+    it("should fail when preference_id is not a valid UUID", () => {
+        const result = updateNotificationPreferencesSchema.safeParse({
+            body: {
+                preferences: {
+                    preference_id: "bukan-uuid",
+                    is_enabled: false
+                }
+            }
+        });
+
+        expect(result.success).toBe(false);
+        if (!result.success) {
+            expect(
+                result.error.issues.some(
+                    (i) =>
+                        i.path.join(".") === "body.preferences.preference_id" &&
+                        i.message === "Nilai preferensi notifikasi tidak valid"
+                )
+            ).toBe(true);
+        }
+    });
+
+    it("should fail when is_enabled is not a boolean", () => {
+        const result = updateNotificationPreferencesSchema.safeParse({
+            body: {
+                preferences: {
+                    preference_id: validPreferenceId,
+                    is_enabled: "true"
+                }
+            }
+        });
+
+        expect(result.success).toBe(false);
+        if (!result.success) {
+            expect(
+                result.error.issues.some((i) => i.path.join(".") === "body.preferences.is_enabled")
             ).toBe(true);
         }
     });

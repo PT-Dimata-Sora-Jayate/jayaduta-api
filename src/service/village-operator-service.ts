@@ -71,6 +71,13 @@ export interface UpdateVillageOperatorProfileInput {
     userAgent?: string | null;
 }
 
+export interface UpdateNotificationPreferenceInput {
+    preferenceId: string;
+    isEnabled: boolean;
+    ipAddress?: string | null;
+    userAgent?: string | null;
+}
+
 export class VillageOperatorService {
     static async getDashboard(userId: string): Promise<VillageOperatorDashboardResponse> {
         const now = new Date();
@@ -399,6 +406,71 @@ export class VillageOperatorService {
             phone_number: updatedUser.phoneNumber,
             assigned_area: assignedNames.length > 0 ? assignedNames.join(", ") : null,
             avatar_url: updatedUser.avatarUrl
+        };
+    }
+
+    static async updateNotificationPreference(userId: string, input: UpdateNotificationPreferenceInput): Promise<VillageOperatorNotificationPreferenceItem> {
+        const user = await prisma.user.findUnique({
+            where: { id: userId },
+            select: { id: true }
+        });
+
+        if (!user) {
+            throw new AppError("Sesi telah berakhir. Silahkan login kembali", 401);
+        }
+
+        const preference = await prisma.notificationPreference.findFirst({
+            where: {
+                id: input.preferenceId,
+                isActive: true,
+                targetRole: {
+                    in: ["ALL", "OPERATOR_DESA"]
+                }
+            },
+            select: {
+                id: true,
+                code: true,
+                title: true
+            }
+        });
+
+        if (!preference) throw new AppError("Preferensi notifikasi tidak ditemukan", 404);
+
+        const saved = await prisma.userNotificationPreference.upsert({
+            where: {
+                userId_preferenceId: {
+                    userId,
+                    preferenceId: preference.id
+                }
+            },
+            create: {
+                userId,
+                preferenceId: preference.id,
+                isEnabled: input.isEnabled
+            },
+            update: {
+                isEnabled: input.isEnabled
+            },
+            select: {
+                isEnabled: true
+            }
+        });
+
+        await AuditLogService.record({
+            userId,
+            actionCategory: AUDIT_CATEGORIES.USER_MANAGEMENT,
+            moduleName: "Ubah Preferensi Notifikasi",
+            isSuccess: true,
+            description: `Mengubah preferensi notifikasi ${preference.code} menjadi ${saved.isEnabled ? "aktif" : "nonaktif"}`,
+            ipAddress: input.ipAddress ?? null,
+            userAgent: input.userAgent ?? null
+        });
+
+        return {
+            preference_id: preference.id,
+            code: preference.code,
+            title: preference.title,
+            is_enabled: saved.isEnabled
         };
     }
 }

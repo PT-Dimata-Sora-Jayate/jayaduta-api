@@ -368,3 +368,186 @@ describe("PUT /api/v1/village-operator/account", () => {
         });
     });
 });
+
+describe("PATCH /api/v1/village-operator/account/notifications-preferences", () => {
+    let opdesToken: string;
+    let opdesUserId: string;
+    let opdesSessionId: string;
+    let preferenceId: string;
+
+    beforeAll(async () => {
+        await cleanupAccountTestData();
+    });
+
+    beforeEach(async () => {
+        const fixture = await seedAccountTestFixture();
+        opdesUserId = fixture.opdesUser.id;
+        preferenceId = fixture.preferences[0].id;
+
+        const session = await prisma.userSession.create({
+            data: {
+                id: randomUUID(),
+                userId: opdesUserId,
+                deviceFingerprint: "test-device-fp-acc-patch-001",
+                deviceInfo: "Jest Supertest Agent",
+                ipAddress: "127.0.0.1",
+                refreshTokenHash: sha256(`refresh-${randomUUID()}`),
+                isDeviceTrusted: true,
+                expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+                revokedAt: null
+            }
+        });
+
+        opdesSessionId = session.id;
+        opdesToken = generateAccessToken({
+            userId: opdesUserId,
+            role: UserRole.OPERATOR_DESA,
+            sessionId: opdesSessionId
+        });
+    });
+
+    afterEach(async () => {
+        await cleanupAccountTestData();
+    });
+
+    afterAll(async () => {
+        await cleanupAccountTestData();
+        await prisma.$disconnect();
+    });
+
+    it("should upsert notification preference, return 200, and record audit log", async () => {
+        const res = await request(app)
+            .patch("/api/v1/village-operator/account/notifications-preferences")
+            .set("Authorization", `Bearer ${opdesToken}`)
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json")
+            .send({
+                preferences: {
+                    preference_id: preferenceId,
+                    is_enabled: false
+                }
+            });
+
+        expect(res.status).toBe(200);
+        expect(res.body.message).toBe("Preferensi notifikasi berhasil diperbarui");
+        expect(res.body.data).toEqual({
+            preference_id: preferenceId,
+            code: `${ACCOUNT_TEST_PREFIX}_NEW_APP`,
+            title: "Notifikasi pengajuan layanan baru",
+            is_enabled: false
+        });
+
+        const savedPref = await prisma.userNotificationPreference.findUnique({
+            where: {
+                userId_preferenceId: {
+                    userId: opdesUserId,
+                    preferenceId
+                }
+            }
+        });
+        expect(savedPref?.isEnabled).toBe(false);
+
+        const auditLog = await prisma.auditLog.findFirst({
+            where: {
+                userId: opdesUserId,
+                actionCategory: AUDIT_CATEGORIES.USER_MANAGEMENT,
+                moduleName: "Ubah Preferensi Notifikasi"
+            },
+            orderBy: { createdAt: "desc" }
+        });
+        expect(auditLog).not.toBeNull();
+        expect(auditLog?.isSuccess).toBe(true);
+    });
+
+    it("should return 400 when preferences payload is invalid", async () => {
+        const res = await request(app)
+            .patch("/api/v1/village-operator/account/notifications-preferences")
+            .set("Authorization", `Bearer ${opdesToken}`)
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json")
+            .send({
+                preferences: {
+                    preference_id: "bukan-uuid",
+                    is_enabled: "invalid"
+                }
+            });
+
+        expect(res.status).toBe(400);
+        expect(res.body).toHaveProperty("errors");
+    });
+
+    it("should return 404 when preference_id does not exist", async () => {
+        const res = await request(app)
+            .patch("/api/v1/village-operator/account/notifications-preferences")
+            .set("Authorization", `Bearer ${opdesToken}`)
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json")
+            .send({
+                preferences: {
+                    preference_id: randomUUID(),
+                    is_enabled: true
+                }
+            });
+
+        expect(res.status).toBe(404);
+        expect(res.body).toEqual({
+            errors: "Preferensi notifikasi tidak ditemukan"
+        });
+    });
+
+    it("should return 401 when authorization header is missing", async () => {
+        const res = await request(app)
+            .patch("/api/v1/village-operator/account/notifications-preferences")
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json")
+            .send({
+                preferences: {
+                    preference_id: preferenceId,
+                    is_enabled: true
+                }
+            });
+
+        expect(res.status).toBe(401);
+        expect(res.body).toHaveProperty("errors");
+    });
+
+    it("should return 403 when accessed by non-village-operator role", async () => {
+        const citizenNik = makeUniqueNik("patch_forbidden_citizen");
+        const citizen = await prisma.user.create({
+            data: {
+                id: randomUUID(),
+                role: UserRole.MASYARAKAT,
+                nikEncrypted: `enc:${citizenNik}`,
+                nikHash: sha256(citizenNik),
+                username: "test_acc_opdes_patch_citizen",
+                email: "test-acc-opdes-patch-citizen@example.com",
+                phoneNumber: "081234599993",
+                fullName: "Warga Biasa",
+                passwordHash: "$2b$10$testhashedpasswordvalue1234567890",
+                isActive: true
+            }
+        });
+
+        const citizenToken = generateAccessToken({
+            userId: citizen.id,
+            role: UserRole.MASYARAKAT
+        });
+
+        const res = await request(app)
+            .patch("/api/v1/village-operator/account/notifications-preferences")
+            .set("Authorization", `Bearer ${citizenToken}`)
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json")
+            .send({
+                preferences: {
+                    preference_id: preferenceId,
+                    is_enabled: true
+                }
+            });
+
+        expect(res.status).toBe(403);
+        expect(res.body).toEqual({
+            errors: "Akses ditolak. Halaman ini khusus untuk Operator Desa"
+        });
+    });
+});

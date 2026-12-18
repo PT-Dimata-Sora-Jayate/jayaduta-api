@@ -19,7 +19,11 @@ jest.mock("../../../../src/config/prisma", () => ({
             findMany: jest.fn()
         },
         notificationPreference: {
+            findFirst: jest.fn(),
             findMany: jest.fn()
+        },
+        userNotificationPreference: {
+            upsert: jest.fn()
         }
     }
 }));
@@ -404,5 +408,104 @@ describe("updateAccountProfile", () => {
             statusCode: 409
         });
         expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+});
+
+describe("updateNotificationPreference", () => {
+    const mockUserId = "11111111-1111-4111-8111-111111111111";
+    const mockPreferenceId = "55555555-5555-4555-8555-555555555551";
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it("should upsert user notification preference and record audit log", async () => {
+        (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+            id: mockUserId
+        });
+        (prisma.notificationPreference.findFirst as jest.Mock).mockResolvedValue({
+            id: mockPreferenceId,
+            code: "NEW_APPLICATION",
+            title: "Notifikasi pengajuan layanan baru"
+        });
+        (prisma.userNotificationPreference.upsert as jest.Mock).mockResolvedValue({
+            isEnabled: true
+        });
+        (AuditLogService.record as jest.Mock).mockResolvedValue(undefined);
+
+        const result = await VillageOperatorService.updateNotificationPreference(mockUserId, {
+            preferenceId: mockPreferenceId,
+            isEnabled: true,
+            ipAddress: "127.0.0.1",
+            userAgent: "Jest Agent"
+        });
+
+        expect(prisma.userNotificationPreference.upsert).toHaveBeenCalledWith({
+            where: {
+                userId_preferenceId: {
+                    userId: mockUserId,
+                    preferenceId: mockPreferenceId
+                }
+            },
+            create: {
+                userId: mockUserId,
+                preferenceId: mockPreferenceId,
+                isEnabled: true
+            },
+            update: {
+                isEnabled: true
+            },
+            select: {
+                isEnabled: true
+            }
+        });
+        expect(AuditLogService.record).toHaveBeenCalledWith({
+            userId: mockUserId,
+            actionCategory: AUDIT_CATEGORIES.USER_MANAGEMENT,
+            moduleName: "Ubah Preferensi Notifikasi",
+            isSuccess: true,
+            description: "Mengubah preferensi notifikasi NEW_APPLICATION menjadi aktif",
+            ipAddress: "127.0.0.1",
+            userAgent: "Jest Agent"
+        });
+        expect(result).toEqual({
+            preference_id: mockPreferenceId,
+            code: "NEW_APPLICATION",
+            title: "Notifikasi pengajuan layanan baru",
+            is_enabled: true
+        });
+    });
+
+    it("should throw 401 AppError when user does not exist", async () => {
+        (prisma.user.findUnique as jest.Mock).mockResolvedValue(null);
+
+        await expect(
+            VillageOperatorService.updateNotificationPreference(mockUserId, {
+                preferenceId: mockPreferenceId,
+                isEnabled: false
+            })
+        ).rejects.toMatchObject({
+            message: "Sesi telah berakhir. Silahkan login kembali",
+            statusCode: 401
+        });
+        expect(prisma.notificationPreference.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("should throw 404 AppError when preference is not found or inactive", async () => {
+        (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+            id: mockUserId
+        });
+        (prisma.notificationPreference.findFirst as jest.Mock).mockResolvedValue(null);
+
+        await expect(
+            VillageOperatorService.updateNotificationPreference(mockUserId, {
+                preferenceId: mockPreferenceId,
+                isEnabled: false
+            })
+        ).rejects.toMatchObject({
+            message: "Preferensi notifikasi tidak ditemukan",
+            statusCode: 404
+        });
+        expect(prisma.userNotificationPreference.upsert).not.toHaveBeenCalled();
     });
 });
