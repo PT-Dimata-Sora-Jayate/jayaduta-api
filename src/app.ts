@@ -4,7 +4,14 @@ import cookieParser from "cookie-parser";
 import {AppError} from "./util/app-error";
 import {errorHandler} from "./middleware/error-handler";
 import authRoute from "./route/auth-route";
+
+import publicRoute from "./route/public-route";
+import citizenRoute from "./route/citizen-route";
+import opdukRoute from "./route/opduk-route";
+import opdukExtraRoute from "./route/opduk-extra-route"; 
+
 import villageOperatorRoute from "./route/village-operator-route";
+
 
 const allowedOrigins = (process.env.CORS_ORIGIN ?? "http://localhost:3000")
     .split(",")
@@ -47,7 +54,14 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use("/api/v1/auth", authRoute);
+
+
+app.use("/api/v1", publicRoute);
+app.use("/api/v1/citizen", citizenRoute);
+app.use("/api/v1/opduk", opdukExtraRoute);
+app.use("/api/v1/opduk", opdukRoute);
 app.use("/api/v1/village-operator", villageOperatorRoute);
+
 
 app.get('/health', (req: Request, res: Response) => {
     res.status(200).json({
