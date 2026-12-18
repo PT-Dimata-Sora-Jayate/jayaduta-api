@@ -1,7 +1,11 @@
+import fs from "fs";
+import path from "path";
 import {ApplicationStatus, PrintStatus} from "@prisma/client";
 import {prisma} from "../config/prisma";
 import {AppError} from "../util/app-error";
 import {decryptText} from "../util/crypto-helper";
+import {AUDIT_CATEGORIES} from "../util/audit-categories";
+import {AuditLogService} from "./audit-log-service";
 
 export interface VillageOperatorDashboardSummary {
     total_applications: number;
@@ -25,7 +29,7 @@ export interface VillageOperatorDashboardResponse {
     services: VillageOperatorDashboardServiceItem[];
 }
 
-export interface VillageOperatorProfilResponse {
+export interface VillageOperatorProfileResponse {
     id: string;
     full_name: string;
     role: string;
@@ -51,9 +55,20 @@ export interface VillageOperatorActivityLogItem {
 }
 
 export interface VillageOperatorAccountResponse {
-    profile: VillageOperatorProfilResponse;
+    profile: VillageOperatorProfileResponse;
     notification_preferences: VillageOperatorNotificationPreferenceItem[];
     activity_logs: VillageOperatorActivityLogItem[];
+}
+
+export interface UpdateVillageOperatorProfileInput {
+    email: string;
+    phoneNumber: string;
+    avatarFile?: {
+        filename?: string;
+        path?: string;
+    } | null;
+    ipAddress?: string | null;
+    userAgent?: string | null;
 }
 
 export class VillageOperatorService {
@@ -280,6 +295,110 @@ export class VillageOperatorService {
                 activity: log.actionCategory,
                 description: log.description
             }))
+        };
+    }
+
+    static async updateAccountProfile(userId: string, input: UpdateVillageOperatorProfileInput): Promise<VillageOperatorProfileResponse> {
+        const existingUser = await prisma.user.findUnique({
+            where: {
+                id: userId
+            },
+            select: {
+                id: true,
+                email: true,
+                phoneNumber: true,
+                avatarUrl: true
+            }
+        });
+
+        if(!existingUser) throw new AppError("Sesi telah berakhir. Silahkan login kembali", 401);
+
+        const normalizedEmail = input.email.trim().toLowerCase();
+        const normalizedphone = input.phoneNumber.trim();
+
+        const emailOwner = await prisma.user.findFirst({
+            where: {
+                email: {
+                    equals: normalizedEmail,
+                    mode: "insensitive"
+                },
+                id: {
+                    not: userId
+                }
+            },
+            select: {
+                id: true
+            }
+        });
+
+        if(emailOwner) throw new AppError("Email sudah digunakan oleh akun lain", 409);
+
+        const nextAvatarUrl = input.avatarFile?.filename ? "/uploads/avatars/" + input.avatarFile.filename : existingUser.avatarUrl;
+
+        const updatedUser = await prisma.user.update({
+            where: {
+                id: userId
+            },
+            data: {
+                email: normalizedEmail,
+                phoneNumber: normalizedphone,
+                avatarUrl: nextAvatarUrl
+            },
+            select: {
+                id: true,
+                fullName: true,
+                nikEncrypted: true,
+                email: true,
+                phoneNumber: true,
+                avatarUrl: true,
+                village: {
+                    select: {
+                        name: true
+                    }
+                },
+                assignedVillages: {
+                    select: {
+                        village: {
+                            select: {
+                                name: true
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        if(input.avatarFile?.filename && existingUser.avatarUrl && existingUser.avatarUrl.startsWith("/uploads/avatars")){
+            const oldFileName = path.basename(existingUser.avatarUrl);
+            const oldFilePath = path.resolve(process.cwd(), "uploads", "avatars", oldFileName);
+
+            if(fs.existsSync(oldFilePath)) fs.unlink(oldFilePath, () => undefined);
+        }
+
+        const assignedNames = Array.from(new Set([
+            updatedUser.village?.name,
+            ...updatedUser.assignedVillages.map(item => item.village.name)
+        ].filter((name): name is string => Boolean(name))));
+
+        await AuditLogService.record({
+            userId,
+            actionCategory: AUDIT_CATEGORIES.USER_MANAGEMENT,
+            moduleName: "Ubah Profil Akun",
+            isSuccess: true,
+            description: "Memperbarui profil akun Operator Desa",
+            ipAddress: input.ipAddress ?? null,
+            userAgent: input.userAgent ?? null
+        });
+
+        return {
+            id: updatedUser.id,
+            full_name: updatedUser.fullName,
+            role: "Operator Desa",
+            nik: decryptText(updatedUser.nikEncrypted),
+            email: updatedUser.email,
+            phone_number: updatedUser.phoneNumber,
+            assigned_area: assignedNames.length > 0 ? assignedNames.join(", ") : null,
+            avatar_url: updatedUser.avatarUrl
         };
     }
 }

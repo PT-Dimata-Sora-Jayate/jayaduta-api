@@ -1,11 +1,16 @@
+import fs from "fs";
 import { prisma } from "../../../../src/config/prisma";
 import { VillageOperatorService } from "../../../../src/service/village-operator-service";
+import { AuditLogService } from "../../../../src/service/audit-log-service";
+import { AUDIT_CATEGORIES } from "../../../../src/util/audit-categories";
 import {decryptText} from "../../../../src/util/crypto-helper";
 
 jest.mock("../../../../src/config/prisma", () => ({
     prisma: {
         user: {
-            findUnique: jest.fn()
+            findUnique: jest.fn(),
+            findFirst: jest.fn(),
+            update: jest.fn()
         },
         application: {
             count: jest.fn()
@@ -23,8 +28,21 @@ jest.mock("../../../../src/util/crypto-helper", () => ({
     decryptText: jest.fn()
 }));
 
+jest.mock("../../../../src/service/audit-log-service", () => ({
+    AuditLogService: {
+        record: jest.fn()
+    }
+}));
+
+jest.mock("fs", () => ({
+    ...jest.requireActual("fs"),
+    existsSync: jest.fn(),
+    unlink: jest.fn()
+}));
+
+const mockUserId = "11111111-1111-4111-8111-111111111111";
+
 describe("getDashboard", () => {
-    const mockUserId = "11111111-1111-4111-8111-111111111111";
     const mockVillageId = "22222222-2222-4222-8222-222222222222";
     const mockServiceId = "33333333-3333-4333-8333-333333333333";
 
@@ -119,10 +137,6 @@ describe("getDashboard", () => {
 });
 
 describe("getAccountSettings", () => {
-    const mockUserId = "11111111-1111-4111-8111-111111111111";
-    const mockVillageId1 = "22222222-2222-4222-8222-222222222222";
-    const mockVillageId2 = "33333333-3333-4333-8333-333333333333";
-    const mockServiceId = "44444444-4444-4444-8444-444444444444";
     const mockPrefId1 = "55555555-5555-4555-8555-555555555551";
     const mockPrefId2 = "55555555-5555-4555-8555-555555555552";
     const mockLogId = "66666666-6666-4666-8666-666666666661";
@@ -245,5 +259,150 @@ describe("getAccountSettings", () => {
             message: "Sesi telah berakhir. Silahkan login kembali",
             statusCode: 401
         });
+    });
+});
+
+describe("updateAccountProfile", () => {
+    const mockOtherUserId = "77777777-7777-4777-8777-777777777771";
+
+    beforeEach(() => {
+        jest.clearAllMocks()
+        jest.mocked(fs.existsSync).mockReturnValue(false)
+    });
+
+    it("should update profile, replace old avatar file, and record audit log", async () => {
+        (decryptText as jest.Mock).mockReturnValue("5104052507000001");
+        (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+            id: mockUserId,
+            email: "old@example.com",
+            phoneNumber: "081111111111",
+            avatarUrl: "/uploads/avatars/old-avatar.jpg"
+        });
+        (prisma.user.findFirst as jest.Mock).mockResolvedValue(null);
+        (prisma.user.update as jest.Mock).mockResolvedValue({
+            id: mockUserId,
+            fullName: "I Made Gunawan",
+            nikEncrypted: "iv:tag:cipher",
+            email: "gunawanmade@gmail.com",
+            phoneNumber: "0812 3456 7890",
+            avatarUrl: "/uploads/avatars/new-avatar.png",
+            village: { name: "Desa Delod Peken" },
+            assignedVillages: []
+        });
+        (fs.existsSync as jest.Mock).mockReturnValue(true);
+        jest.mocked(fs.unlink).mockImplementation(((_p: fs.PathLike, cb?: fs.NoParamCallback) => {
+            if (cb) cb(null)
+        }) as typeof fs.unlink);
+        (AuditLogService.record as jest.Mock).mockResolvedValue(undefined);
+
+        const result = await VillageOperatorService.updateAccountProfile(mockUserId, {
+            email: "  GunawanMade@Gmail.com ",
+            phoneNumber: " 0812 3456 7890 ",
+            avatarFile: {
+                filename: "new-avatar.png",
+                path: "/tmp/new-avatar.png"
+            },
+            ipAddress: "127.0.0.1",
+            userAgent: "Jest Agent"
+        });
+
+        expect(prisma.user.update).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: { id: mockUserId },
+                data: {
+                    email: "gunawanmade@gmail.com",
+                    phoneNumber: "0812 3456 7890",
+                    avatarUrl: "/uploads/avatars/new-avatar.png"
+                }
+            })
+        );
+        expect(fs.unlink).toHaveBeenCalled();
+        expect(AuditLogService.record).toHaveBeenCalledWith({
+            userId: mockUserId,
+            actionCategory: AUDIT_CATEGORIES.USER_MANAGEMENT,
+            moduleName: "Ubah Profil Akun",
+            isSuccess: true,
+            description: "Memperbarui profil akun Operator Desa",
+            ipAddress: "127.0.0.1",
+            userAgent: "Jest Agent"
+        });
+        expect(result).toEqual({
+            id: mockUserId,
+            full_name: "I Made Gunawan",
+            role: "Operator Desa",
+            nik: "5104052507000001",
+            email: "gunawanmade@gmail.com",
+            phone_number: "0812 3456 7890",
+            assigned_area: "Desa Delod Peken",
+            avatar_url: "/uploads/avatars/new-avatar.png"
+        });
+    });
+
+    it("should keep existing avatar when no avatar file is uploaded", async () => {
+        (decryptText as jest.Mock).mockReturnValue("5104052507000001");
+        (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+            id: mockUserId,
+            email: "old@example.com",
+            phoneNumber: "081111111111",
+            avatarUrl: "/uploads/avatars/keep-avatar.jpg"
+        });
+        (prisma.user.findFirst as jest.Mock).mockResolvedValue(null);
+        (prisma.user.update as jest.Mock).mockResolvedValue({
+            id: mockUserId,
+            fullName: "I Made Gunawan",
+            nikEncrypted: "iv:tag:cipher",
+            email: "new@example.com",
+            phoneNumber: "0812 3456 7890",
+            avatarUrl: "/uploads/avatars/keep-avatar.jpg",
+            village: null,
+            assignedVillages: []
+        });
+
+        const result = await VillageOperatorService.updateAccountProfile(mockUserId, {
+            email: "new@example.com",
+            phoneNumber: "0812 3456 7890",
+            avatarFile: null
+        });
+        jest.mocked(fs.existsSync).mockReturnValue(false);
+
+        expect(result.avatar_url).toBe("/uploads/avatars/keep-avatar.jpg");
+        expect(fs.unlink).not.toHaveBeenCalled();
+    });
+
+    it("should throw 401 AppError when user does not exist", async () => {
+        (prisma.user.findUnique as jest.Mock).mockResolvedValue(null);
+
+        await expect(
+            VillageOperatorService.updateAccountProfile(mockUserId, {
+                email: "new@example.com",
+                phoneNumber: "0812 3456 7890"
+            })
+        ).rejects.toMatchObject({
+            message: "Sesi telah berakhir. Silahkan login kembali",
+            statusCode: 401
+        });
+    });
+
+    it("should throw 409 AppError when email is already used by another user", async () => {
+        (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+            id: mockUserId,
+            email: "old@example.com",
+            phoneNumber: "081111111111",
+            avatarUrl: null
+        });
+        (prisma.user.findFirst as jest.Mock).mockResolvedValue({
+            id: mockOtherUserId
+        });
+
+        await expect(
+            VillageOperatorService.updateAccountProfile(mockUserId, {
+                email: "taken@example.com",
+                phoneNumber: "0812 3456 7890"
+            })
+        ).rejects.toMatchObject({
+            message: "Email sudah digunakan oleh akun lain",
+            statusCode: 409
+        });
+        expect(prisma.user.update).not.toHaveBeenCalled();
     });
 });

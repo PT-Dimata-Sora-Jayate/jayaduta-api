@@ -8,7 +8,7 @@ import {
     cleanupDashboardTestData,
     makeUniqueNik,
     seedDashboardTestFixture,
-    sha256,
+    sha256
 } from "../../helpers/dashboard-test-helper";
 
 describe("GET /api/v1/village-operator/dashboard", () => {
@@ -70,7 +70,7 @@ describe("GET /api/v1/village-operator/dashboard", () => {
                     new_applications_today: 1,
                     need_revision_count: 1,
                     completed_documents_count: 1,
-                    ready_to_print_count: 1,
+                    ready_to_print_count: 1
                 },
                 active_services_count: expect.any(Number),
                 services: expect.any(Array)

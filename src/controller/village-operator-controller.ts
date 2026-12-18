@@ -32,4 +32,35 @@ export class VillageOperatorController {
             next(error);
         }
     }
+
+    static async updateAccount(req: Request, res: Response, next: NextFunction): Promise<void> {
+        try {
+            if(!req.user?.userId) return next(new AppError("Sesi telah berakhir. Silahkan login kembali", 401));
+
+            const body = (req.body ?? {}) as {
+                email?: string;
+                phone_number?: string;
+                ipAddress?: string;
+                deviceInfo?: string;
+            };
+
+            const data = await VillageOperatorService.updateAccountProfile(req.user.userId, {
+                email: String(body.email ?? ""),
+                phoneNumber: String(body.phone_number ?? ""),
+                avatarFile: req.file ? {
+                    filename: req.file.filename,
+                    path: req.file.path
+                } : null,
+                ipAddress: body.ipAddress ?? req.ip ?? null,
+                userAgent: body.deviceInfo ?? req.header("user-agent") ?? null
+            });
+
+            res.status(200).json({
+                message: "Profil akun berhasil diperbarui",
+                data
+            });
+        } catch (error){
+            next(error);
+        }
+    }
 }

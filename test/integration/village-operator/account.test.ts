@@ -1,8 +1,11 @@
+import fs from "fs";
+import path from "path";
 import { randomUUID } from "crypto";
 import request from "supertest";
 import { UserRole } from "@prisma/client";
 import app from "../../../src/app";
 import { prisma } from "../../../src/config/prisma";
+import { AUDIT_CATEGORIES } from "../../../src/util/audit-categories";
 import { generateAccessToken } from "../../../src/util/jwt";
 import {
     ACCOUNT_TEST_PREFIX,
@@ -161,6 +164,203 @@ describe("GET /api/v1/village-operator/account", () => {
             .get("/api/v1/village-operator/account")
             .set("Authorization", `Bearer ${citizenToken}`)
             .set("Accept", "application/json");
+
+        expect(res.status).toBe(403);
+        expect(res.body).toEqual({
+            errors: "Akses ditolak. Halaman ini khusus untuk Operator Desa"
+        });
+    });
+});
+
+describe("PUT /api/v1/village-operator/account", () => {
+    const avatarsDir = path.resolve(process.cwd(), "uploads", "avatars");
+    const createdAvatarPaths: string[] = [];
+
+    let opdesToken: string;
+    let opdesUserId: string;
+    let opdesSessionId: string;
+    let expectedNik: string;
+
+    function cleanupUploadedTestAvatars(): void {
+        while (createdAvatarPaths.length > 0) {
+            const filePath = createdAvatarPaths.pop();
+            if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        }
+    }
+
+    beforeAll(async () => {
+        await cleanupAccountTestData();
+    });
+
+    beforeEach(async () => {
+        const fixture = await seedAccountTestFixture();
+        opdesUserId = fixture.opdesUser.id;
+        expectedNik = fixture.rawNik;
+
+        const session = await prisma.userSession.create({
+            data: {
+                id: randomUUID(),
+                userId: opdesUserId,
+                deviceFingerprint: "test-device-fp-acc-put-001",
+                deviceInfo: "Jest Supertest Agent",
+                ipAddress: "127.0.0.1",
+                refreshTokenHash: sha256(`refresh-${randomUUID()}`),
+                isDeviceTrusted: true,
+                expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+                revokedAt: null
+            }
+        });
+
+        opdesSessionId = session.id;
+        opdesToken = generateAccessToken({
+            userId: opdesUserId,
+            role: UserRole.OPERATOR_DESA,
+            sessionId: opdesSessionId
+        });
+    });
+
+    afterEach(async () => {
+        cleanupUploadedTestAvatars();
+        await cleanupAccountTestData();
+    });
+
+    afterAll(async () => {
+        cleanupUploadedTestAvatars();
+        await cleanupAccountTestData();
+        await prisma.$disconnect();
+    });
+
+    it("should update email, phone_number, avatar file, and write audit log", async () => {
+        const pngBuffer = Buffer.from(
+            "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082",
+            "hex"
+        );
+
+        const res = await request(app)
+            .put("/api/v1/village-operator/account")
+            .set("Authorization", `Bearer ${opdesToken}`)
+            .set("Accept", "application/json")
+            .field("email", "updated-opdes@example.com")
+            .field("phone_number", "0819 8888 7777")
+            .attach("avatar", pngBuffer, {
+                filename: "avatar-test.png",
+                contentType: "image/png"
+            });
+
+        expect(res.status).toBe(200);
+        expect(res.body.message).toBe("Profil akun berhasil diperbarui");
+        expect(res.body.data).toEqual({
+            id: opdesUserId,
+            full_name: "I Made Gunawan",
+            role: "Operator Desa",
+            nik: expectedNik,
+            email: "updated-opdes@example.com",
+            phone_number: "0819 8888 7777",
+            assigned_area: "Desa Test Delod Peken, Desa Test Kediri",
+            avatar_url: expect.stringMatching(/^\/uploads\/avatars\/avatar-.*\.png$/)
+        });
+
+        const savedFileName = path.basename(res.body.data.avatar_url as string);
+        createdAvatarPaths.push(path.join(avatarsDir, savedFileName));
+        expect(fs.existsSync(createdAvatarPaths[0])).toBe(true);
+
+        const auditLog = await prisma.auditLog.findFirst({
+            where: {
+                userId: opdesUserId,
+                actionCategory: AUDIT_CATEGORIES.USER_MANAGEMENT,
+                moduleName: "Ubah Profil Akun"
+            },
+            orderBy: { createdAt: "desc" }
+        });
+        expect(auditLog).not.toBeNull();
+        expect(auditLog?.isSuccess).toBe(true);
+    });
+
+    it("should return 400 when validation fails for email, phone_number, or avatar format", async () => {
+        const res = await request(app)
+            .put("/api/v1/village-operator/account")
+            .set("Authorization", `Bearer ${opdesToken}`)
+            .set("Accept", "application/json")
+            .field("email", "bukan-email")
+            .field("phone_number", "")
+            .attach("avatar", Buffer.from("%PDF-1.4"), {
+                filename: "invalid.pdf",
+                contentType: "application/pdf"
+            });
+
+        expect(res.status).toBe(400);
+        expect(res.body).toHaveProperty("errors");
+    });
+
+    it("should return 409 when email is already owned by another user", async () => {
+        const otherNik = makeUniqueNik("other_opdes_email");
+        await prisma.user.create({
+            data: {
+                id: randomUUID(),
+                role: UserRole.OPERATOR_DESA,
+                nikEncrypted: `enc:${otherNik}`,
+                nikHash: sha256(`${ACCOUNT_TEST_PREFIX}_other`),
+                username: "test_acc_opdes_other",
+                email: "taken-opdes@example.com",
+                phoneNumber: "081234500001",
+                fullName: "Operator Lain",
+                passwordHash: "$2b$10$testhashedpasswordvalue1234567890",
+                isActive: true
+            }
+        });
+
+        const res = await request(app)
+            .put("/api/v1/village-operator/account")
+            .set("Authorization", `Bearer ${opdesToken}`)
+            .set("Accept", "application/json")
+            .field("email", "taken-opdes@example.com")
+            .field("phone_number", "0812 3456 7890");
+
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual({
+            errors: "Email sudah digunakan oleh akun lain"
+        });
+    });
+
+    it("should return 401 when authorization header is missing", async () => {
+        const res = await request(app)
+            .put("/api/v1/village-operator/account")
+            .set("Accept", "application/json")
+            .field("email", "updated-opdes@example.com")
+            .field("phone_number", "0812 3456 7890");
+
+        expect(res.status).toBe(401);
+        expect(res.body).toHaveProperty("errors");
+    });
+
+    it("should return 403 when accessed by non-village-operator role", async () => {
+        const citizenNik = makeUniqueNik("put_forbidden_citizen");
+        const citizen = await prisma.user.create({
+            data: {
+                id: randomUUID(),
+                role: UserRole.MASYARAKAT,
+                nikEncrypted: `enc:${citizenNik}`,
+                nikHash: sha256(citizenNik),
+                username: "test_acc_opdes_put_citizen",
+                email: "test-acc-opdes-put-citizen@example.com",
+                phoneNumber: "081234599992",
+                fullName: "Warga Biasa",
+                passwordHash: "$2b$10$testhashedpasswordvalue1234567890",
+                isActive: true
+            }
+        });
+
+        const citizenToken = generateAccessToken({
+            userId: citizen.id,
+            role: UserRole.MASYARAKAT
+        });
+
+        const res = await request(app)
+            .put("/api/v1/village-operator/account")
+            .set("Authorization", `Bearer ${citizenToken}`)
+            .set("Accept", "application/json")
+            .field("email", "citizen-update@example.com")
+            .field("phone_number", "0812 3456 7890");
 
         expect(res.status).toBe(403);
         expect(res.body).toEqual({
