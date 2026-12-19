@@ -95,4 +95,28 @@ export class VillageOperatorController {
             next(error);
         }
     }
+
+    static async logout(req: Request, res: Response, next: NextFunction): Promise<void> {
+        try {
+            if(!req.user?.userId) return next(new AppError("Sesi telah berakhir. Silahkan login kembali", 401));
+
+            const body = (req.body ?? {}) as {
+                refresh_token?: string
+            };
+
+            await VillageOperatorService.logout(req.user.userId, {
+                sessionId: req.user.sessionId ?? null,
+                refreshToken: body.refresh_token ?? null,
+                ipAddress: req.ip ?? null,
+                userAgent: req.header("user-agent") ?? null
+            });
+
+            res.status(200).json({
+                message: "Berhasil keluar dari sistem",
+                data: null
+            });
+        }catch(error){
+            next(error);
+        }
+    }
 }

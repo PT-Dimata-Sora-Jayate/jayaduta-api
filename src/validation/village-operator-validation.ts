@@ -26,6 +26,8 @@ const avatarFileSchema = z.object({
     }
 ).nullable().optional();
 
+const JWT_REGEX = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
 export const updateAccountProfileSchema = z.object({
     body: z.object({
         email: z.string(requiredStringError("Email")).trim()
@@ -52,6 +54,14 @@ export const updateNotificationPreferencesSchema = z.object({
             }
         )
     }),
+    query: z.object({}).optional(),
+    params: z.object({}).optional()
+});
+
+export const logoutVillageOperatorSchema = z.object({
+    body: z.object({
+        refresh_token: z.string().trim().regex(JWT_REGEX, "Format refresh token tidak valid").optional()
+    }).optional(),
     query: z.object({}).optional(),
     params: z.object({}).optional()
 });

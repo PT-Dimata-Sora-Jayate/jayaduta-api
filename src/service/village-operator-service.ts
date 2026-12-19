@@ -6,6 +6,7 @@ import {AppError} from "../util/app-error";
 import {decryptText} from "../util/crypto-helper";
 import {AUDIT_CATEGORIES} from "../util/audit-categories";
 import {AuditLogService} from "./audit-log-service";
+import {createHash} from "crypto";
 
 export interface VillageOperatorDashboardSummary {
     total_applications: number;
@@ -74,6 +75,13 @@ export interface UpdateVillageOperatorProfileInput {
 export interface UpdateNotificationPreferenceInput {
     preferenceId: string;
     isEnabled: boolean;
+    ipAddress?: string | null;
+    userAgent?: string | null;
+}
+
+export interface LogoutVillageOperatorInput {
+    sessionId?: string | null;
+    refreshToken?: string | null;
     ipAddress?: string | null;
     userAgent?: string | null;
 }
@@ -472,5 +480,64 @@ export class VillageOperatorService {
             title: preference.title,
             is_enabled: saved.isEnabled
         };
+    }
+
+    static async logout(userId: string, input: LogoutVillageOperatorInput): Promise<void>{
+        const user = await prisma.user.findUnique({
+            where: {
+                id: userId
+            },
+            select: {
+                id: true
+            }
+        });
+
+        if(!user) throw new AppError("Sesi telah berakhir. Silahkan login kembali", 401);
+
+        const now = new Date();
+        const refreshTokenHash = input.refreshToken ? createHash("sha256").update(input.refreshToken).digest("hex") : null;
+
+        if(input.sessionId && refreshTokenHash){
+            await prisma.userSession.updateMany({
+                where: {
+                    id: input.sessionId,
+                    userId,
+                    refreshTokenHash,
+                    revokedAt: null
+                },
+                data: {
+                    revokedAt: now
+                }
+            });
+        } else if (input.sessionId) {
+            await prisma.userSession.updateMany({
+                where: {
+                    id: input.sessionId,
+                    userId,
+                    revokedAt: null
+                },
+                data: { revokedAt: now }
+            });
+        } else if(refreshTokenHash){
+            await prisma.userSession.updateMany({
+                where: {
+                    userId,
+                    refreshTokenHash,
+                    revokedAt: null
+                }, data : {
+                    revokedAt: now
+                }
+            });
+        }
+
+        await AuditLogService.record({
+            userId,
+            actionCategory: AUDIT_CATEGORIES.AUTH,
+            moduleName: "Logout",
+            isSuccess: true,
+            description: "Berhasil keluar dari sistem",
+            ipAddress: input.ipAddress ?? null,
+            userAgent: input.userAgent ?? null
+        });
     }
 }
