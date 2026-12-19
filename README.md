@@ -8,7 +8,7 @@
 * **Runtime & Framework:** Node.js, Express.js
 * **Language:** TypeScript
 * **Database & ORM:** PostgreSQL, Prisma ORM (v7)
-* **Authentication:** JWT (Access Token) + HTTP-Only Cookie (Refresh Token), Device Fingerprint, Email OTP, Password Hashing (bcrypt/Argon2), RBAC
+* **Authentication:** JWT (Access Token) + HTTP-Only Cookie (Refresh Token), Email OTP, RBAC
 * **Validation:** Zod
 * **Testing:** Jest, Supertest
 * **API Documentation:** OpenAPI 3.0.3 (Swagger UI / Redoc)
@@ -17,10 +17,10 @@
 
 ## Role
 
-* ** Masyarakat:** Memantau status/riwayat permohonan layanan kependudukan, melihat pengumuman/informasi terbaru, mengajukan usulan perbaikan dokumen, mengisi survei/ulasan layanan, serta mengakses dokumen hasil sesuai ketentuan.
-* ** Operator Desa:** Menginput dan mengirimkan permohonan layanan warga (formulir dinamis, foto selfie verifikasi, dan berkas persyaratan), menangani antrean/revisi dari sisi desa, mengisi survei kinerja petugas Dukcapil, serta mengelola status/pencetakan dokumen hasil di tingkat desa.
-* ** Operator Dukcapil:** Memverifikasi dan memvalidasi data serta berkas permohonan yang masuk dari desa, menandai catatan revisi per field atau dokumen bila belum sesuai, memproses layanan ke SIAK, mengunggah dokumen hasil layanan, dan mengelola arsip sesuai izin yang diberikan.
-* ** Admin Sistem:** Mengelola akun pengguna dan status cuti operator, menetapkan penugasan wilayah desa (operator_villages), mengatur hak akses arsip digital (archive_permissions), mengelola master layanan/persyaratan/form dinamis serta pengumuman, mengubah pengaturan global (system_settings), dan memantau audit logs / aktivitas pengguna
+* **👤 Masyarakat:** Memantau status/riwayat permohonan layanan kependudukan, melihat pengumuman/informasi terbaru, mengajukan usulan perbaikan dokumen, mengisi survei/ulasan layanan, serta mengakses dokumen hasil sesuai ketentuan.
+* **🧑‍💻 Operator Desa:** Menginput dan mengirimkan permohonan layanan warga (formulir dinamis, foto selfie verifikasi, dan berkas persyaratan), menangani antrean/revisi dari sisi desa, mengisi survei kinerja petugas Dukcapil, serta mengelola status/pencetakan dokumen hasil di tingkat desa.
+* **🏛️ Operator Dukcapil:** Memverifikasi dan memvalidasi data serta berkas permohonan yang masuk dari desa, menandai catatan revisi per field atau dokumen bila belum sesuai, memproses layanan ke SIAK, mengunggah dokumen hasil layanan, dan mengelola arsip sesuai izin yang diberikan.
+* **⚙️ Admin Sistem:** Mengelola akun pengguna dan status cuti operator, menetapkan penugasan wilayah desa (operator_villages), mengatur hak akses arsip digital (archive_permissions), mengelola master layanan/persyaratan/form dinamis serta pengumuman, mengubah pengaturan global (system_settings), dan memantau audit logs / aktivitas pengguna
 
 ---
 
