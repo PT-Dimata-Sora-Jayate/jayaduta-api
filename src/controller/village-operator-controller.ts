@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { AppError } from "../util/app-error";
-import { VillageOperatorService } from "../service/village-operator-service";
+import {GetApplicationsQueueQuery, VillageOperatorService} from "../service/village-operator-service";
 
 export class VillageOperatorController {
     static async getDashboard(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -116,6 +116,41 @@ export class VillageOperatorController {
                 data: null
             });
         }catch(error){
+            next(error);
+        }
+    }
+
+    static async getApplicationsQueue(req: Request, res: Response, next: NextFunction): Promise<void> {
+        try {
+            if (!req.user?.userId) return next(new AppError("Sesi telah berakhir. Silahkan login kembali", 401));
+
+            const query = (req.query ?? {}) as {
+                search?: string
+                service_id?: string
+                submission_date?: string
+                page?: number
+                size?: number
+            };
+
+            const queueQuery: GetApplicationsQueueQuery = {
+                page: Number(query.page ?? 1),
+                size: Number(query.size ?? 15),
+                ...(query.search !== undefined ? { search: query.search } : {}),
+                ...(query.service_id !== undefined ? { serviceId: query.service_id } : {}),
+                ...(query.submission_date !== undefined ? { submissionDate: query.submission_date } : {})
+            };
+
+            const result = await VillageOperatorService.getApplicationsQueue(
+                req.user.userId,
+                queueQuery
+            );
+
+            res.status(200).json({
+                message: "Daftar antrean permohonan berhasil dimuat",
+                data: result.data,
+                paging: result.paging
+            });
+        } catch (error) {
             next(error);
         }
     }

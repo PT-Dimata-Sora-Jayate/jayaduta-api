@@ -4,7 +4,8 @@ import {authorizeRole} from "../middleware/authorize-role";
 import {validate} from "../middleware/validate";
 import {VillageOperatorController} from "../controller/village-operator-controller";
 import { uploadAvatar } from "../middleware/upload-avatar";
-import { updateAccountProfileSchema, updateNotificationPreferencesSchema, logoutVillageOperatorSchema } from "../validation/village-operator-validation";
+import { updateAccountProfileSchema, updateNotificationPreferencesSchema, logoutVillageOperatorSchema,
+         getApplicationsQueueSchema} from "../validation/village-operator-validation";
 
 const router = Router();
 
@@ -47,6 +48,11 @@ router.patch("/account/notifications-preferences", authenticate,
 router.post("/auth/logout", authenticate,
     authorizeRole(["OPERATOR_DESA", "OPERATOR DESA"], "Akses ditolak. Halaman ini khusus untuk Operator Desa"),
     validate(logoutVillageOperatorSchema), VillageOperatorController.logout
+);
+
+router.get("/applications/queue", authenticate,
+    authorizeRole(["OPERATOR_DESA", "OPERATOR DESA"], "Akses ditolak. Halaman ini khusus untuk Operator Desa"),
+    validate(getApplicationsQueueSchema), VillageOperatorController.getApplicationsQueue
 );
 
 export default router;

@@ -27,6 +27,23 @@ const avatarFileSchema = z.object({
 ).nullable().optional();
 
 const JWT_REGEX = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidCalendarDate(value: string): boolean {
+    if(!DATE_ONLY_REGEX.test(value)) return false;
+
+    const [yearStr, monthStr, dayStr] = value.split("-");
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+    const day = Number(dayStr);
+    const date = new Date(Date.UTC(year, month - 1, day));
+
+    return (
+        date.getUTCFullYear() === year &&
+        date.getUTCMonth() === month - 1 &&
+        date.getUTCDate() === day
+    );
+}
 
 export const updateAccountProfileSchema = z.object({
     body: z.object({
@@ -46,7 +63,7 @@ export const updateNotificationPreferencesSchema = z.object({
     body: z.object({
         preferences: z.object(
             {
-                preference_id: z.string().uuid("Nilai preferensi notifikasi tidak valid"),
+                preference_id: z.uuid("Nilai preferensi notifikasi tidak valid"),
                 is_enabled: z.boolean()
             },
             {
@@ -63,5 +80,23 @@ export const logoutVillageOperatorSchema = z.object({
         refresh_token: z.string().trim().regex(JWT_REGEX, "Format refresh token tidak valid").optional()
     }).optional(),
     query: z.object({}).optional(),
+    params: z.object({}).optional()
+});
+
+export const getApplicationsQueueSchema = z.object({
+    body: z.object({}).optional(),
+    query: z.object({
+        search: z.string().trim().optional(),
+        service_id: z.string().trim().optional().refine(
+            val => !val || z.uuid().safeParse(val).success,
+            "Format id layanan harus UUID"
+        ),
+        submission_date: z.string().trim().optional().refine(
+            val => !val || isValidCalendarDate(val),
+            "Format tanggal pengajuan harus YYYY-MM-DD"
+        ),
+        page: z.coerce.number().int("Halaman harus berupa bilangan bulat").min(1, "Halaman minimal 1").default(1),
+        size: z.coerce.number().int("Ukuran halaman harus berupa bilangan bulat").min(1, "Ukuran halaman minimal 1").max(100, "Ukuran halaman maksimal 100").default(15)
+    }),
     params: z.object({}).optional()
 });

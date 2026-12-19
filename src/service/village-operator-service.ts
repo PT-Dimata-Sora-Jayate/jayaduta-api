@@ -7,6 +7,7 @@ import {decryptText} from "../util/crypto-helper";
 import {AUDIT_CATEGORIES} from "../util/audit-categories";
 import {AuditLogService} from "./audit-log-service";
 import {createHash} from "crypto";
+import {APPLICATION_STATUS_LABEL} from "../util/application-status";
 
 export interface VillageOperatorDashboardSummary {
     total_applications: number;
@@ -84,6 +85,36 @@ export interface LogoutVillageOperatorInput {
     refreshToken?: string | null;
     ipAddress?: string | null;
     userAgent?: string | null;
+}
+
+export interface GetApplicationsQueueQuery {
+    search?: string;
+    serviceId?: string;
+    submissionDate?: string;
+    page: number;
+    size: number;
+}
+
+export interface QueueApplicationItem {
+    id: string,
+    applicant_name: string;
+    nik: string;
+    service_name: string;
+    submitted_date: string;
+    status: string;
+}
+
+export interface GetApplicationsQueueResult {
+    data: {
+        total_queue: number;
+        items: QueueApplicationItem[];
+    },
+    paging: {
+        current_page: number;
+        total_page: number;
+        size: number;
+        total_data: number;
+    }
 }
 
 export class VillageOperatorService {
@@ -539,5 +570,114 @@ export class VillageOperatorService {
             ipAddress: input.ipAddress ?? null,
             userAgent: input.userAgent ?? null
         });
+    }
+
+    static async getApplicationsQueue(userId: string, query: GetApplicationsQueueQuery): Promise<GetApplicationsQueueResult>{
+        const operator = await prisma.user.findUnique({
+            where: {
+                id: userId
+            },
+            select: {
+                id: true,
+                villageId: true,
+                assignedVillages: {
+                    select: {
+                        villageId: true
+                    }
+                }
+            }
+        });
+
+        if(!operator) throw new AppError("Sesi telah berakhir. Silahkan login kembali", 401);
+
+        const villageIds = Array.from(new Set(
+            [
+                operator.villageId,
+                ...operator.assignedVillages.map(v => v.villageId)
+            ].filter((id): id is string => Boolean(id))
+        ));
+
+        const whereClause: Record<string, unknown> = {
+            status: {
+                in: [
+                    ApplicationStatus.DIPROSES_DUKCAPIL,
+                    ApplicationStatus.DIPROSES_DUKCAPIL_USULAN_PERBAIKAN
+                ]
+            }
+        };
+
+        if(villageIds.length > 0) whereClause.villageId = {in: villageIds};
+        if(query.serviceId) whereClause.serviceId = query.serviceId;
+        if(query.submissionDate){
+            const startOfDay = new Date(query.submissionDate + "T00:00:00.000Z");
+            const endOfDay = new Date(query.submissionDate + "T23:59:59.999Z");
+
+            whereClause.createdAt = {
+                gte: startOfDay,
+                lte: endOfDay
+            }
+        }
+
+        const trimmedSearch = query.search?.trim();
+        if(trimmedSearch){
+            const nikHash = createHash("sha256").update(trimmedSearch).digest("hex");
+            whereClause.OR = [
+                {
+                    applicantName: {
+                        contains: trimmedSearch,
+                        mode: "insensitive"
+                    }
+                },
+                {
+                    applicantNikHash: nikHash
+                }
+            ];
+        }
+
+        const [totalData, rows] = await Promise.all([
+            prisma.application.count({where: whereClause}),
+            prisma.application.findMany({
+                where: whereClause,
+                orderBy: {createdAt: "desc"},
+                skip: (query.page - 1) * query.size,
+                take: query.size,
+                select: {
+                    id: true,
+                    applicantName: true,
+                    applicantNikEncrypted: true,
+                    createdAt: true,
+                    status: true,
+                    service: {
+                        select: {
+                            name: true
+                        }
+                    }
+                }
+            })
+        ]);
+
+        const totalPage = totalData === 0 ? 0 : Math.ceil(totalData / query.size);
+
+        const items: QueueApplicationItem[] = rows.map(row => ({
+            id: row.id,
+            applicant_name: row.applicantName,
+            nik: decryptText(row.applicantNikEncrypted),
+            service_name: row.service.name,
+            submitted_date: row.createdAt.toISOString().slice(0, 10),
+            status: APPLICATION_STATUS_LABEL[row.status]
+        }));
+
+        return {
+            data: {
+                total_queue: totalData,
+                items
+            },
+            paging: {
+                current_page: query.page,
+                total_page: totalPage,
+                size: query.size,
+                total_data: totalData
+            }
+        };
     }
 }
