@@ -234,6 +234,7 @@ model UserSession {
     expiresAt         DateTime  @map("expires_at") @db.Timestamptz
     revokedAt         DateTime? @map("revoked_at") @db.Timestamptz
     createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+    updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
     user User @relation(fields: [userId], references: [id], onUpdate: Cascade, onDelete: Cascade)
 
