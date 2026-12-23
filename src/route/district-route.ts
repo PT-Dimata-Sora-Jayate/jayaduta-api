@@ -2,7 +2,7 @@
 import { Router } from "express";
 
 import {
-    getDistricts
+    getAllDistricts
 } from "../controller/district-controller";
 
 import { authenticate } from "../middleware/authenticate";
@@ -14,7 +14,7 @@ router.get(
     "/",
     authenticate,
     requireSystemAdmin,
-    getDistricts
+    getAllDistricts
 );
 
 export default router;
