@@ -4,6 +4,7 @@ import { Request, Response, NextFunction } from "express";
 import {
     getAllVillages,
     getVillageById,
+    getVillageByDistrictId,
     createVillage,
     updateVillage,
     removeVillage as removeVillageService
@@ -128,6 +129,35 @@ export const removeVillage = async (
         res.status(200).json({
             success: true,
             message: "Desa berhasil dihapus"
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+export const getVillagesByDistrictId = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const districtId = req.params.districtId;
+
+        if (
+            typeof districtId !== "string" ||
+            !districtId.trim()
+        ) {
+            throw new AppError(
+                "ID kecamatan tidak valid",
+                400
+            );
+        }
+
+        const data = await getVillageByDistrictId(districtId);
+
+        res.status(200).json({
+            success: true,
+            message: "Berhasil mengambil data desa berdasarkan kecamatan",
+            data
         });
     } catch (error) {
         next(error);

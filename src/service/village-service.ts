@@ -83,6 +83,25 @@ const checkDuplicateCode = async (
     }
 };
 
+// GET VILLAGES BY DISTRICT ID
+export const getVillageByDistrictId = async (
+    districtId: string
+) => {
+    await checkDistrict(districtId);
+
+    const villages = await prisma.village.findMany({
+        where: {
+            districtId
+        },
+        select: villageSelect,
+        orderBy: {
+            name: "asc"
+        }
+    });
+
+    return villages.map(mapVillage);
+};
+
 const checkDistrict = async (districtId: string) => {
     const district = await prisma.district.findUnique({
         where: {
