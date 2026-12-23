@@ -1,0 +1,17 @@
+name: adminer-system
+
+services:
+  adminer:
+    image: adminer:latest
+    container_name: jayaduta-adminer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - adminer-network
+
+networks:
+  adminer-network:
+    driver: bridge
