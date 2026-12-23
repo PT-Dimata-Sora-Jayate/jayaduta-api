@@ -12,5 +12,5 @@ export const APPLICATION_STATUS_LABEL: Record<ApplicationStatus, string> = {
     DIPROSES_DUKCAPIL_USULAN_PERBAIKAN: "Diproses Dukcapil (Usulan Perbaikan)",
     PERLU_REVISI: "Perlu Revisi",
     DOKUMEN_SELESAI: "Dokumen Selesai",
-    DIPROSES_DESA: "Diproses Desa",
+    DIPROSES_DESA: "Diproses Desa"
 };

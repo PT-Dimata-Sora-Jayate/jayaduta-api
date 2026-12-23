@@ -4,23 +4,20 @@ import {authorizeRole} from "../middleware/authorize-role";
 import {validate} from "../middleware/validate";
 import {VillageOperatorController} from "../controller/village-operator-controller";
 import { uploadAvatar } from "../middleware/upload-avatar";
-import { updateAccountProfileSchema, updateNotificationPreferencesSchema, logoutVillageOperatorSchema,
-         getApplicationsQueueSchema} from "../validation/village-operator-validation";
+import {
+    updateAccountProfileSchema, updateNotificationPreferencesSchema, logoutVillageOperatorSchema,
+    getApplicationsQueueSchema, getServiceListSchema
+} from "../validation/village-operator-validation";
 
 const router = Router();
 
-router.get("/dashboard", authenticate,
-    authorizeRole(["OPERATOR_DESA", "OPERATOR_DESA"], "Akses ditolak. Halaman ini khusus untuk Operator Desa"),
-    VillageOperatorController.getDashboard
-);
+const allowedRole: string[] = ["OPERATOR_DESA", "OPERATOR DESA"];
+const forbiddenMessage: string = "Akses ditolak. Halaman ini khusus untuk Operator Desa";
 
-router.get("/account", authenticate,
-    authorizeRole(["OPERATOR_DESA", "OPERATOR_DESA"], "Akses ditolak. Halaman ini khusus untuk Operator Desa"),
-    VillageOperatorController.getAccount
-);
-
+router.get("/dashboard", authenticate, authorizeRole(allowedRole, forbiddenMessage), VillageOperatorController.getDashboard);
+router.get("/account", authenticate, authorizeRole(allowedRole, forbiddenMessage), VillageOperatorController.getAccount);
 router.put("/account", authenticate,
-    authorizeRole(["OPERATOR_DESA", "OPERATOR DESA"], "Akses ditolak. Halaman ini khusus untuk Operator Desa"),
+    authorizeRole(allowedRole, forbiddenMessage),
     uploadAvatar,
     (req, _res, next) => {
         if (req.file && req.body && typeof req.body === "object") {
@@ -40,19 +37,20 @@ router.put("/account", authenticate,
 );
 
 router.patch("/account/notifications-preferences", authenticate,
-    authorizeRole(["OPERATOR_DESA", "OPERATOR DESA"], "Akses ditolak. Halaman ini khusus untuk Operator Desa"),
-    validate(updateNotificationPreferencesSchema),
+    authorizeRole(allowedRole, forbiddenMessage), validate(updateNotificationPreferencesSchema),
     VillageOperatorController.updateNotificationPreferences
 );
 
 router.post("/auth/logout", authenticate,
-    authorizeRole(["OPERATOR_DESA", "OPERATOR DESA"], "Akses ditolak. Halaman ini khusus untuk Operator Desa"),
+    authorizeRole(allowedRole, forbiddenMessage),
     validate(logoutVillageOperatorSchema), VillageOperatorController.logout
 );
 
 router.get("/applications/queue", authenticate,
-    authorizeRole(["OPERATOR_DESA", "OPERATOR DESA"], "Akses ditolak. Halaman ini khusus untuk Operator Desa"),
+    authorizeRole(allowedRole, forbiddenMessage),
     validate(getApplicationsQueueSchema), VillageOperatorController.getApplicationsQueue
 );
+
+router.get("/services", authenticate, authorizeRole(allowedRole, forbiddenMessage), validate(getServiceListSchema), VillageOperatorController.getServiceList);
 
 export default router;

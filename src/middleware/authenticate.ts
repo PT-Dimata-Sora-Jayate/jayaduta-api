@@ -39,28 +39,13 @@ export const authenticate = async (
     const authHeader = req.headers.authorization;
 
     // Validasi Authorization Header
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-        return next(
-            new AppError(
-                "Sesi verifikasi tidak valid atau telah berakhir, silakan login ulang",
-                401
-            )
-        );
-    }
+    if (!authHeader || !authHeader.startsWith("Bearer ")) return next(new AppError("Sesi verifikasi tidak valid atau telah berakhir, silakan login ulang", 401));
 
     const token = authHeader.split(" ")[1];
 
-    if (!token) {
-        return next(
-            new AppError(
-                "Sesi verifikasi tidak valid atau telah berakhir, silakan login ulang",
-                401
-            )
-        );
-    }
+    if (!token) return next(new AppError("Sesi verifikasi tidak valid atau telah berakhir, silakan login ulang", 401));
 
     try {
-
         // 1. Verifikasi Access Token
         const payload = verifyAccessToken(token);
         const now = new Date();
@@ -77,35 +62,13 @@ export const authenticate = async (
             }
         });
 
-        if (!user) {
-            return next(
-                new AppError(
-                    "Sesi verifikasi tidak valid atau telah berakhir, silakan login ulang",
-                    401
-                )
-            );
-        }
+        if (!user) return next(new AppError("Sesi verifikasi tidak valid atau telah berakhir, silakan login ulang", 401));
 
-        if (!user.isActive) {
-            return next(
-                new AppError(
-                    "Akun Anda dinonaktifkan, silakan hubungi administrator",
-                    403
-                )
-            );
-        }
+        if (!user.isActive) return next(new AppError("Akun Anda dinonaktifkan, silakan hubungi administrator", 403));
 
         // 3. Validasi sesi khusus operator
         if (isOperatorRole(String(user.role))) {
-
-            if (!payload.sessionId) {
-                return next(
-                    new AppError(
-                        "Sesi login tidak valid atau telah berakhir, silakan login ulang",
-                        401
-                    )
-                );
-            }
+            if (!payload.sessionId) return next(new AppError("Sesi login tidak valid atau telah berakhir, silakan login ulang", 401));
 
             // 4. Atomic validation dan update aktivitas
             const idleLimit = new Date(
@@ -131,15 +94,7 @@ export const authenticate = async (
             });
 
             // 5. Jika tidak ada sesi yang memenuhi kondisi
-            if (session.count === 0) {
-
-                return next(
-                    new AppError(
-                        "Sesi telah berakhir atau tidak ada aktivitas selama 15 menit, silakan login ulang",
-                        401
-                    )
-                );
-            }
+            if (session.count === 0) return next(new AppError("Sesi telah berakhir atau tidak ada aktivitas selama 15 menit, silakan login ulang", 401));
         }
 
         // 6. Set informasi user ke Express Request
@@ -155,14 +110,7 @@ export const authenticate = async (
         };
 
         return next();
-
     } catch (_error) {
-
-        return next(
-            new AppError(
-                "Sesi verifikasi tidak valid atau telah berakhir, silakan login ulang",
-                401
-            )
-        );
+        return next(new AppError("Sesi verifikasi tidak valid atau telah berakhir, silakan login ulang", 401));
     }
 };

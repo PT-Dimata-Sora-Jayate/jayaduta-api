@@ -100,3 +100,24 @@ export const getApplicationsQueueSchema = z.object({
     }),
     params: z.object({}).optional()
 });
+
+const queryBooleanSchema = z.preprocess((val) => {
+    if (typeof val === "boolean") return val;
+    if (typeof val === "string") {
+        const normalized = val.trim().toLowerCase();
+        if (normalized === "true" || normalized === "1") return true;
+        if (normalized === "false" || normalized === "0") return false;
+    }
+    return val;
+}, z.boolean());
+
+export const getServiceListSchema = z.object({
+    body: z.object({}).optional(),
+    query: z.object({
+        search: z.string().trim().max(100).optional(),
+        parent_only: queryBooleanSchema.default(true),
+        page: z.coerce.number().int("Halaman harus berupa bilangan bulat").min(1, "Halaman minimal 1").default(1),
+        size: z.coerce.number().int("Ukuran halaman harus berupa bilangan bulat").min(1, "Ukuran halaman minimal 1").max(50, "Ukuran halaman maksimal 50").default(8)
+    }),
+    params: z.object({}).optional()
+});

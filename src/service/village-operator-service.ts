@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import {ApplicationStatus, PrintStatus} from "@prisma/client";
+import {ApplicationStatus, PrintStatus, Prisma} from "@prisma/client";
 import {prisma} from "../config/prisma";
 import {AppError} from "../util/app-error";
 import {decryptText} from "../util/crypto-helper";
@@ -96,7 +96,7 @@ export interface GetApplicationsQueueQuery {
 }
 
 export interface QueueApplicationItem {
-    id: string,
+    id: string;
     applicant_name: string;
     nik: string;
     service_name: string;
@@ -109,6 +109,31 @@ export interface GetApplicationsQueueResult {
         total_queue: number;
         items: QueueApplicationItem[];
     },
+    paging: {
+        current_page: number;
+        total_page: number;
+        size: number;
+        total_data: number;
+    }
+}
+
+export interface GetServiceListQuery {
+    search?: string;
+    parent_only: boolean;
+    page: number;
+    size: number;
+}
+
+export interface ServiceListItem {
+    id: string;
+    code: string;
+    name: string;
+    description: string | null;
+    has_sub_services: boolean;
+}
+
+export interface GetServiceListResult {
+    data: ServiceListItem[],
     paging: {
         current_page: number;
         total_page: number;
@@ -676,6 +701,77 @@ export class VillageOperatorService {
                 current_page: query.page,
                 total_page: totalPage,
                 size: query.size,
+                total_data: totalData
+            }
+        };
+    }
+
+    static async getServiceList(userId: string, query: GetServiceListQuery): Promise<GetServiceListResult> {
+        const user = await prisma.user.findUnique({
+            where: {
+                id: userId
+            },
+            select: {
+                id: true
+            }
+        });
+
+        if(!user) throw new AppError("Sesi telah berakhir. Silahkan login kembali", 401);
+
+        const where: Prisma.ServiceWhereInput = {
+            isActive: true,
+            ...(query.parent_only ? {parentId: null} : {}),
+            ...(query.search ?
+                {
+                    OR: [
+                        {name: {contains: query.search, mode: "insensitive"}},
+                        {description: {contains: query.search, mode: "insensitive"}}
+                    ]
+                } : {}
+            )
+        };
+
+        const page = Math.max(1, Number.parseInt(String(query.page ?? 1), 10) || 1);
+        const size = Math.max(1, Number.parseInt(String(query.size ?? 15), 10) || 15);
+        const skip = (page - 1) * size;
+
+        const [totalData, services] = await prisma.$transaction([
+            prisma.service.count({where}),
+            prisma.service.findMany({
+                where,
+                select: {
+                    id: true,
+                    code: true,
+                    name: true,
+                    description: true,
+                    _count: {
+                        select: {
+                            children: {
+                                where: {
+                                    isActive: true
+                                }
+                            }
+                        }
+                    }
+                },
+                orderBy: [{code: "asc"}, {name: "asc"}],
+                skip,
+                take: size
+            })
+        ]);
+
+        return {
+            data: services.map(s => ({
+                id: s.id,
+                code: s.code,
+                name: s.name,
+                description: s.description,
+                has_sub_services: s._count.children > 0
+            })),
+            paging: {
+                current_page: page,
+                total_page: totalData === 0 ? 0 : Math.ceil(totalData / query.size),
+                size,
                 total_data: totalData
             }
         };
