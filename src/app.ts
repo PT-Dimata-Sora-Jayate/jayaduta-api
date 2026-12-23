@@ -8,9 +8,11 @@ import authRoute from "./route/auth-route";
 import publicRoute from "./route/public-route";
 import citizenRoute from "./route/citizen-route";
 import opdukRoute from "./route/opduk-route";
+import districtRoute from "./route/district-route";
 import opdukExtraRoute from "./route/opduk-extra-route"; 
 
 import villageOperatorRoute from "./route/village-operator-route";
+import villageRoute from "./route/village-route";
 
 
 const allowedOrigins = (process.env.CORS_ORIGIN ?? "http://localhost:3000")
@@ -57,6 +59,8 @@ app.use("/api/v1/auth", authRoute);
 
 
 app.use("/api/v1", publicRoute);
+app.use("/api/v1/villages", villageRoute);
+app.use("/api/v1/districts", districtRoute);
 app.use("/api/v1/citizen", citizenRoute);
 app.use("/api/v1/opduk", opdukExtraRoute);
 app.use("/api/v1/opduk", opdukRoute);
