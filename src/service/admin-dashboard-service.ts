@@ -1,4 +1,6 @@
 
+import * as fs from "fs/promises";
+import path from "path";
 import { prisma } from "../config/prisma";
 import { AppError } from "../util/app-error";
 import { decryptText } from "../util/crypto-helper";
@@ -285,17 +287,16 @@ export async function updateAdminAccount(
 
     const baseUrl = process.env.PUBLIC_API_URL?.replace(/\/$/, "");
 
-if (avatar && !baseUrl) {
-    throw new AppError(
-        "PUBLIC_API_URL belum dikonfigurasi",
-        500
-    );
-}
+    if (avatar && !baseUrl) {
+        throw new AppError(
+            "PUBLIC_API_URL belum dikonfigurasi",
+            500
+        );
+    }
 
-
-   const avatarUrl = avatar
-    ? `${baseUrl}/uploads/avatars/${avatar.filename}`
-    : user.avatarUrl;
+    const avatarUrl = avatar
+        ? `${baseUrl}/uploads/avatars/${avatar.filename}`
+        : user.avatarUrl;
 
     try {
         const updatedUser = await prisma.user.update({
@@ -306,6 +307,24 @@ if (avatar && !baseUrl) {
                 ...(avatar ? { avatarUrl } : {}),
             },
         });
+
+        // Hapus avatar lama setelah database berhasil diperbarui
+        if (avatar && user.avatarUrl) {
+            const oldAvatarPath = getLocalAvatarPath(user.avatarUrl);
+
+            if (oldAvatarPath) {
+                try {
+                    await fs.unlink(oldAvatarPath);
+                } catch (error: any) {
+                    if (error.code !== "ENOENT") {
+                        console.error(
+                            "Gagal menghapus avatar lama:",
+                            error
+                        );
+                    }
+                }
+            }
+        }
 
         return {
             id: updatedUser.id,
@@ -329,4 +348,32 @@ if (avatar && !baseUrl) {
 
         throw error;
     }
+
+    function getLocalAvatarPath(avatarUrl: string): string | null {
+    try {
+        const pathname = new URL(avatarUrl).pathname;
+
+        const prefix = "/uploads/avatars/";
+
+        if (!pathname.startsWith(prefix)) {
+            return null;
+        }
+
+        const filename = path.basename(pathname);
+
+        // Pastikan hanya menghapus file di folder avatar
+        if (!filename || filename !== path.basename(pathname)) {
+            return null;
+        }
+
+        return path.resolve(
+            process.cwd(),
+            "uploads",
+            "avatars",
+            filename
+        );
+    } catch {
+        return null;
+    }
+}
 }
