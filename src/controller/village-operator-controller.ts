@@ -202,4 +202,23 @@ export class VillageOperatorController {
             next(error);
         }
     }
+
+    static async getSubServices(req: Request, res: Response, next: NextFunction): Promise<void> {
+        try {
+            if(!req.user?.userId) return next(new AppError("Sesi telah berakhir. Silahkan login kembali", 401));
+
+            const {serviceId} = req.params;
+            if(!serviceId || Array.isArray(serviceId)) return next(new AppError("ID layanan wajib diisi", 400));
+
+            const data = await VillageOperatorService.getSubServices(req.user.userId, serviceId);
+
+            res.status(200).json({
+                message: "Daftar sub-layanan berhasil dimuat",
+                data
+            });
+        } catch(error){
+            logger.error("Error di VillageOperatorController.getSubServices()", { error });
+            next(error);
+        }
+    }
 }

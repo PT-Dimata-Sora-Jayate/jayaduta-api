@@ -1,5 +1,5 @@
 import { ZodError } from "zod";
-import { getServiceListSchema } from "../../../../src/validation/village-operator-validation";
+import {getServiceListSchema, getSubServicesSchema} from "../../../../src/validation/village-operator-validation";
 
 describe("getServiceListSchema", () => {
     describe("valid scenarios", () => {
@@ -131,6 +131,92 @@ describe("getServiceListSchema", () => {
                 getServiceListSchema.parseAsync({
                     body: "invalid-body",
                     query: {}
+                })
+            ).rejects.toThrow(ZodError);
+        });
+    });
+});
+
+describe("getSubServicesSchema", () => {
+    describe("valid scenarios", () => {
+        it("should pass when params.serviceId is a valid UUID", async () => {
+            const serviceId = "550e8400-e29b-41d4-a716-446655440000";
+
+            const parsed = await getSubServicesSchema.parseAsync({
+                params: { serviceId }
+            });
+
+            expect(parsed.params.serviceId).toBe(serviceId);
+        });
+
+        it("should pass when optional body and query are omitted or undefined", async () => {
+            const serviceId = "11111111-2222-4333-8444-555555555555";
+
+            const parsed = await getSubServicesSchema.parseAsync({
+                body: undefined,
+                query: undefined,
+                params: { serviceId }
+            });
+
+            expect(parsed.params).toEqual({ serviceId });
+        });
+
+        it("should pass when body and query are empty objects", async () => {
+            const serviceId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+            const parsed = await getSubServicesSchema.parseAsync({
+                body: {},
+                query: {},
+                params: { serviceId }
+            });
+
+            expect(parsed.params.serviceId).toBe(serviceId);
+        });
+    });
+
+    describe("invalid scenarios", () => {
+        it.each([
+            "",
+            "   ",
+            "123",
+            "not-a-uuid",
+            "550e8400e29b41d4a716446655440000",
+            "550e8400-e29b-41d4-a716-44665544000g",
+            "550e8400-e29b-41d4-a716"
+        ])("should reject invalid params.serviceId %p", async (invalidId) => {
+            await expect(
+                getSubServicesSchema.parseAsync({
+                    params: { serviceId: invalidId }
+                })
+            ).rejects.toThrow(ZodError);
+        });
+
+        it("should reject when params is missing", async () => {
+            await expect(getSubServicesSchema.parseAsync({})).rejects.toThrow(ZodError);
+        });
+
+        it("should reject when serviceId key is missing from params", async () => {
+            await expect(
+                getSubServicesSchema.parseAsync({
+                    params: {}
+                })
+            ).rejects.toThrow(ZodError);
+        });
+
+        it("should reject when body is not an object", async () => {
+            await expect(
+                getSubServicesSchema.parseAsync({
+                    body: "invalid",
+                    params: { serviceId: "550e8400-e29b-41d4-a716-446655440000" }
+                })
+            ).rejects.toThrow(ZodError);
+        });
+
+        it("should reject when query is not an object", async () => {
+            await expect(
+                getSubServicesSchema.parseAsync({
+                    query: "invalid",
+                    params: { serviceId: "550e8400-e29b-41d4-a716-446655440000" }
                 })
             ).rejects.toThrow(ZodError);
         });

@@ -142,6 +142,14 @@ export interface GetServiceListResult {
     }
 }
 
+export interface SubServiceItem {
+    id: string;
+    parent_id: string | null;
+    code: string;
+    name: string;
+    description: string | null;
+}
+
 export class VillageOperatorService {
     static async getDashboard(userId: string): Promise<VillageOperatorDashboardResponse> {
         const now = new Date();
@@ -775,5 +783,53 @@ export class VillageOperatorService {
                 total_data: totalData
             }
         };
+    }
+
+    static async getSubServices(userId: string, serviceId: string): Promise<SubServiceItem[]> {
+        const user = await prisma.user.findUnique({
+            where: {
+                id: userId
+            },
+            select: {
+                id: true
+            }
+        });
+
+        if(!user) throw new AppError("Sesi telah berakhir. Silahkan login kembali", 401);
+
+        const parentService = await prisma.service.findFirst({
+            where: {
+                id: serviceId,
+                isActive: true
+            },
+            select: {
+                id: true
+            }
+        });
+
+        if(!parentService) throw new AppError("Layanan tidak ditemukan", 404);
+
+        const subServices = await prisma.service.findMany({
+            where: {
+                parentId: serviceId,
+                isActive: true
+            },
+            select: {
+                id: true,
+                parentId: true,
+                code: true,
+                name: true,
+                description: true
+            },
+            orderBy: [{code: "asc"}, {name: "asc"}]
+        });
+
+        return subServices.map(item => ({
+            id: item.id,
+            parent_id: item.parentId,
+            code: item.code,
+            name: item.name,
+            description: item.description
+        }));
     }
 }

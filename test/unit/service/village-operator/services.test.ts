@@ -9,7 +9,8 @@ jest.mock("../../../../src/config/prisma", () => ({
         },
         service: {
             count: jest.fn(),
-            findMany: jest.fn()
+            findMany: jest.fn(),
+            findFirst: jest.fn()
         },
         $transaction: jest.fn()
     }
@@ -190,5 +191,130 @@ describe("getServiceList", () => {
                 total_data: 0
             }
         });
+    });
+});
+
+describe("getSubServices", () => {
+    const mockedPrisma = prisma as unknown as {
+        user: { findUnique: jest.Mock };
+        service: { findFirst: jest.Mock; findMany: jest.Mock };
+    };
+
+    const validServiceId = "550e8400-e29b-41d4-a716-446655440000";
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it("should throw 401 AppError when user does not exist", async () => {
+        mockedPrisma.user.findUnique.mockResolvedValue(null);
+
+        await expect(
+            VillageOperatorService.getSubServices("user-not-found", validServiceId)
+        ).rejects.toMatchObject({
+            message: "Sesi telah berakhir. Silahkan login kembali",
+            statusCode: 401
+        });
+
+        await expect(
+            VillageOperatorService.getSubServices("user-not-found", validServiceId)
+        ).rejects.toBeInstanceOf(AppError);
+
+        expect(mockedPrisma.service.findFirst).not.toHaveBeenCalled();
+        expect(mockedPrisma.service.findMany).not.toHaveBeenCalled();
+    });
+
+    it("should throw 404 AppError when parent service does not exist or is inactive", async () => {
+        mockedPrisma.user.findUnique.mockResolvedValue({ id: "opdes-1" });
+        mockedPrisma.service.findFirst.mockResolvedValue(null);
+
+        await expect(
+            VillageOperatorService.getSubServices("opdes-1", validServiceId)
+        ).rejects.toMatchObject({
+            message: "Layanan tidak ditemukan",
+            statusCode: 404
+        });
+
+        expect(mockedPrisma.service.findFirst).toHaveBeenCalledWith({
+            where: {
+                id: validServiceId,
+                isActive: true
+            },
+            select: { id: true }
+        });
+        expect(mockedPrisma.service.findMany).not.toHaveBeenCalled();
+    });
+
+    it("should return mapped active sub-services ordered by code and name", async () => {
+        mockedPrisma.user.findUnique.mockResolvedValue({ id: "opdes-1" });
+        mockedPrisma.service.findFirst.mockResolvedValue({ id: validServiceId });
+
+        const mockSubServices = [
+            {
+                id: "sub-1",
+                parentId: validServiceId,
+                code: "AK-001-A",
+                name: "Akta Kelahiran Anak Ayah dan Ibu",
+                description:
+                    "Diterbitkan untuk anak-anak yang lahir dari perkawinan sah secara hukum dan tercatat dalam buku nikah atau akta perkawinan"
+            },
+            {
+                id: "sub-2",
+                parentId: validServiceId,
+                code: "AK-001-B",
+                name: "Akta Kelahiran Anak Seorang Ibu",
+                description: null
+            }
+        ];
+
+        mockedPrisma.service.findMany.mockResolvedValue(mockSubServices);
+
+        const result = await VillageOperatorService.getSubServices("opdes-1", validServiceId);
+
+        expect(mockedPrisma.service.findMany).toHaveBeenCalledWith({
+            where: {
+                parentId: validServiceId,
+                isActive: true
+            },
+            select: {
+                id: true,
+                parentId: true,
+                code: true,
+                name: true,
+                description: true
+            },
+            orderBy: [
+                { code: "asc" },
+                { name: "asc" }
+            ]
+        });
+
+        expect(result).toEqual([
+            {
+                id: "sub-1",
+                parent_id: validServiceId,
+                code: "AK-001-A",
+                name: "Akta Kelahiran Anak Ayah dan Ibu",
+                description:
+                    "Diterbitkan untuk anak-anak yang lahir dari perkawinan sah secara hukum dan tercatat dalam buku nikah atau akta perkawinan"
+            },
+            {
+                id: "sub-2",
+                parent_id: validServiceId,
+                code: "AK-001-B",
+                name: "Akta Kelahiran Anak Seorang Ibu",
+                description: null
+            }
+        ]);
+    });
+
+    it("should return empty array when active parent service has no active sub-services", async () => {
+        mockedPrisma.user.findUnique.mockResolvedValue({ id: "opdes-1" });
+        mockedPrisma.service.findFirst.mockResolvedValue({ id: validServiceId });
+        mockedPrisma.service.findMany.mockResolvedValue([]);
+
+        const result = await VillageOperatorService.getSubServices("opdes-1", validServiceId);
+
+        expect(result).toEqual([]);
     });
 });

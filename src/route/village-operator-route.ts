@@ -4,7 +4,7 @@ import {validate} from "../middleware/validate";
 import {VillageOperatorController} from "../controller/village-operator-controller";
 import {
     updateAccountProfileSchema, updateNotificationPreferencesSchema, logoutVillageOperatorSchema,
-    getApplicationsQueueSchema, getServiceListSchema
+    getApplicationsQueueSchema, getServiceListSchema, getSubServicesSchema
 } from "../validation/village-operator-validation";
 import {authorize} from "../middleware/authorize";
 import {uploadPhotoMiddleware} from "../middleware/upload";
@@ -19,5 +19,6 @@ router.patch("/account/notifications-preferences", validate(updateNotificationPr
 router.post("/auth/logout", validate(logoutVillageOperatorSchema), VillageOperatorController.logout);
 router.get("/applications/queue", validate(getApplicationsQueueSchema), VillageOperatorController.getApplicationsQueue);
 router.get("/services", validate(getServiceListSchema), VillageOperatorController.getServiceList);
+router.get("/services/:serviceId/sub-services", validate(getSubServicesSchema), VillageOperatorController.getSubServices);
 
 export default router;

@@ -121,3 +121,11 @@ export const getServiceListSchema = z.object({
     }),
     params: z.object({}).optional()
 });
+
+export const getSubServicesSchema = z.object({
+    body: z.object({}).optional(),
+    query: z.object({}).optional(),
+    params: z.object({
+        serviceId: z.uuid("Format ID layanan tidak valid")
+    })
+});
