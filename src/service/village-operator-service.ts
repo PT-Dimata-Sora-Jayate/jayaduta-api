@@ -411,8 +411,9 @@ export class VillageOperatorService {
         });
 
         if(emailOwner) throw new AppError("Email sudah digunakan oleh akun lain", 409);
+        const baseUrl = process.env.PUBLIC_API_URL?.replace(/\/$/, "");
 
-        const nextAvatarUrl = input.avatarFile?.filename ? "/uploads/avatars/" + input.avatarFile.filename : existingUser.avatarUrl;
+        const nextAvatarUrl = input.avatarFile?.filename ? baseUrl + "/uploads/avatars/" + input.avatarFile.filename : existingUser.avatarUrl;
 
         const updatedUser = await prisma.user.update({
             where: {
