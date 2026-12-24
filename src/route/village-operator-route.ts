@@ -14,7 +14,7 @@ router.use(authenticate, authorize("OPERATOR_DESA"));
 
 router.get("/dashboard", VillageOperatorController.getDashboard);
 router.get("/account", VillageOperatorController.getAccount);
-router.put("/account", uploadPhotoMiddleware.single("photo"), validate(updateAccountProfileSchema), VillageOperatorController.updateAccount);
+router.put("/account", uploadPhotoMiddleware.single("avatar"), validate(updateAccountProfileSchema), VillageOperatorController.updateAccount);
 router.patch("/account/notifications-preferences", validate(updateNotificationPreferencesSchema), VillageOperatorController.updateNotificationPreferences);
 router.post("/auth/logout", validate(logoutVillageOperatorSchema), VillageOperatorController.logout);
 router.get("/applications/queue", validate(getApplicationsQueueSchema), VillageOperatorController.getApplicationsQueue);
