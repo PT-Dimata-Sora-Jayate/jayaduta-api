@@ -13,6 +13,8 @@ import opdukExtraRoute from "./route/opduk-extra-route";
 
 import villageOperatorRoute from "./route/village-operator-route";
 import villageRoute from "./route/village-route";
+import adminDashboardRoutes from "./route/admin-dashboard-route";
+import path from "path";
 
 
 const allowedOrigins = (process.env.CORS_ORIGIN ?? "http://localhost:3000")
@@ -56,9 +58,19 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use("/api/v1/auth", authRoute);
+app.use(express.urlencoded({ extended: true }));
+
+// Static file upload
+app.use(
+    "/uploads",
+    express.static(
+        path.resolve(process.cwd(), "uploads")
+    )
+);
 
 
 app.use("/api/v1", publicRoute);
+app.use("/api/v1/admin", adminDashboardRoutes);
 app.use("/api/v1/villages", villageRoute);
 app.use("/api/v1/districts", districtRoute);
 app.use("/api/v1/citizen", citizenRoute);

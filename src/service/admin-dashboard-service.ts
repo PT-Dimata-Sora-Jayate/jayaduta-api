@@ -1,0 +1,332 @@
+
+import { prisma } from "../config/prisma";
+import { AppError } from "../util/app-error";
+import { decryptText } from "../util/crypto-helper";
+
+const TIME_ZONE = "Asia/Makassar";
+
+const MONTHS_ID = [
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+];
+
+const MONTHS_SHORT = [
+    "Jan", "Feb", "Mar", "Apr",
+    "Mei", "Jun", "Jul", "Agu",
+    "Sep", "Okt", "Nov", "Des",
+];
+
+function getDashboardPeriod() {
+    const now = new Date();
+
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: TIME_ZONE,
+        year: "numeric",
+        month: "numeric",
+    }).formatToParts(now);
+
+    const year = Number(
+        parts.find((part) => part.type === "year")?.value
+    );
+
+    const month = Number(
+        parts.find((part) => part.type === "month")?.value
+    );
+
+    // Awal bulan berjalan dalam WITA.
+    const startDate = new Date(
+        Date.UTC(year, month - 1, 1) - 8 * 60 * 60 * 1000
+    );
+
+    // Awal bulan berikutnya dalam WITA.
+    const endDate = new Date(
+        Date.UTC(year, month, 1) - 8 * 60 * 60 * 1000
+    );
+
+    return {
+        year,
+        month,
+        startDate,
+        endDate,
+    };
+}
+
+export async function getAdminDashboard() {
+    const {
+        year,
+        month,
+        startDate,
+        endDate,
+    } = getDashboardPeriod();
+
+    const [
+        totalUsers,
+        activeOpdesCount,
+        activeOpdukCount,
+        newCitizenUsers,
+        monthlyActivities,
+        villageDistribution,
+        recentActivities,
+    ] = await Promise.all([
+
+        // 1. Total seluruh pengguna
+        prisma.user.count(),
+
+        // 2. Operator Desa aktif
+        prisma.user.count({
+            where: {
+                role: "OPERATOR_DESA",
+                isActive: true,
+            },
+        }),
+
+        // 3. Operator Dukcapil aktif
+        prisma.user.count({
+            where: {
+                role: "OPERATOR_DUKCAPIL",
+                isActive: true,
+            },
+        }),
+
+        // 4. Registrasi masyarakat per bulan
+        prisma.$queryRaw<
+            Array<{ month: number; total: bigint }>
+        >`
+            SELECT
+                EXTRACT(
+                    MONTH FROM created_at AT TIME ZONE 'Asia/Makassar'
+                )::INTEGER AS month,
+                COUNT(*)::BIGINT AS total
+            FROM users
+            WHERE role = 'MASYARAKAT'
+              AND created_at >= ${startDate}
+              AND created_at < ${endDate}
+            GROUP BY month
+            ORDER BY month
+        `,
+
+        // 5. Aktivitas pengguna per bulan
+        prisma.$queryRaw<
+            Array<{ month: number; total: bigint }>
+        >`
+            SELECT
+                EXTRACT(
+                    MONTH FROM created_at AT TIME ZONE 'Asia/Makassar'
+                )::INTEGER AS month,
+                COUNT(*)::BIGINT AS total
+            FROM audit_logs
+            WHERE created_at >= ${startDate}
+              AND created_at < ${endDate}
+            GROUP BY month
+            ORDER BY month
+        `,
+
+        // 6. Distribusi permohonan berdasarkan desa
+        prisma.$queryRaw<
+            Array<{
+                village_id: string;
+                village_name: string;
+                total: bigint;
+            }>
+        >`
+            SELECT
+                v.id AS village_id,
+                v.name AS village_name,
+                COUNT(a.id)::BIGINT AS total
+            FROM applications a
+            INNER JOIN villages v
+                ON v.id = a.village_id
+            WHERE a.created_at >= ${startDate}
+              AND a.created_at < ${endDate}
+            GROUP BY v.id, v.name
+            ORDER BY total DESC, v.name ASC
+        `,
+
+        // 7. Aktivitas terbaru
+        prisma.$queryRaw<
+            Array<{
+                id: string;
+                time: string;
+                role: string | null;
+                activity: string;
+                status: string;
+            }>
+        >`
+            SELECT
+                al.id,
+                TO_CHAR(
+                    al.created_at AT TIME ZONE 'Asia/Makassar',
+                    'HH24:MI'
+                ) AS time,
+                u.role::TEXT AS role,
+                al.description AS activity,
+                CASE
+                    WHEN al.is_success = TRUE THEN 'SUKSES'
+                    ELSE 'GAGAL'
+                END AS status
+            FROM audit_logs al
+            LEFT JOIN users u
+                ON u.id = al.user_id
+            ORDER BY al.created_at DESC
+            LIMIT 10
+        `,
+    ]);
+
+    // Membuat data 12 bulan dengan nilai 0
+    // jika belum terdapat aktivitas atau registrasi.
+    const citizenMonthlyMap = new Map(
+        newCitizenUsers.map((item) => [
+            Number(item.month),
+            Number(item.total),
+        ])
+    );
+
+    const activityMonthlyMap = new Map(
+        monthlyActivities.map((item) => [
+            Number(item.month),
+            Number(item.total),
+        ])
+    );
+
+    const newCitizenUsersMonthly = Array.from(
+        { length: month },
+        (_, index) => {
+            const monthNumber = index + 1;
+
+            return {
+                month: MONTHS_ID[index],
+                total: citizenMonthlyMap.get(monthNumber) ?? 0,
+            };
+        }
+    );
+
+    const monthlyUserActivity = Array.from(
+        { length: month },
+        (_, index) => {
+            const monthNumber = index + 1;
+
+            return {
+                month: MONTHS_SHORT[index],
+                total: activityMonthlyMap.get(monthNumber) ?? 0,
+            };
+        }
+    );
+
+    const villageItems = villageDistribution.map((item) => ({
+        village_id: item.village_id,
+        village_name: item.village_name,
+        total: Number(item.total),
+    }));
+
+    const totalApplications = villageItems.reduce(
+        (sum, item) => sum + item.total,
+        0
+    );
+
+    return {
+        period: {
+            year,
+            up_to_month: month,
+        },
+
+        summary: {
+            total_users: totalUsers,
+            active_opdes_count: activeOpdesCount,
+            active_opduk_count: activeOpdukCount,
+        },
+
+        village_application_distribution: {
+            total_applications: totalApplications,
+            items: villageItems,
+        },
+
+        new_citizen_users_monthly: newCitizenUsersMonthly,
+
+        monthly_user_activity: monthlyUserActivity,
+
+        recent_activities: recentActivities,
+    };
+}
+
+interface UpdateAdminAccountParams {
+    userId: string;
+    email: string;
+    phoneNumber: string;
+    avatar?: Express.Multer.File | undefined;
+}
+
+export async function updateAdminAccount(
+    params: UpdateAdminAccountParams
+) {
+    const {
+        userId,
+        email,
+        phoneNumber,
+        avatar,
+    } = params;
+
+    const user = await prisma.user.findUnique({
+        where: { id: userId },
+    });
+
+    if (!user) {
+        throw new AppError("Data akun tidak ditemukan", 404);
+    }
+
+    const baseUrl = process.env.PUBLIC_API_URL?.replace(/\/$/, "");
+
+if (avatar && !baseUrl) {
+    throw new AppError(
+        "PUBLIC_API_URL belum dikonfigurasi",
+        500
+    );
+}
+
+
+   const avatarUrl = avatar
+    ? `${baseUrl}/uploads/avatars/${avatar.filename}`
+    : user.avatarUrl;
+
+    try {
+        const updatedUser = await prisma.user.update({
+            where: { id: userId },
+            data: {
+                email,
+                phoneNumber,
+                ...(avatar ? { avatarUrl } : {}),
+            },
+        });
+
+        return {
+            id: updatedUser.id,
+            full_name: updatedUser.fullName,
+            role: updatedUser.role === "ADMIN_SISTEM"
+                ? "Admin"
+                : updatedUser.role,
+            nik: decryptText(updatedUser.nikEncrypted),
+            email: updatedUser.email,
+            phone_number: updatedUser.phoneNumber,
+            avatar_url: updatedUser.avatarUrl,
+        };
+
+    } catch (error: any) {
+        if (error.code === "P2002") {
+            throw new AppError(
+                "Email atau nomor telepon sudah digunakan",
+                409
+            );
+        }
+
+        throw error;
+    }
+}

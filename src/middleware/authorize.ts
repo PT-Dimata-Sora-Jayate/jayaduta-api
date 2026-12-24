@@ -5,9 +5,9 @@ import { AppError } from "../util/app-error";
 /**
  * Normalisasi role agar konsisten.
  *
- * ADMIN SISTEM     -> ADMIN_SISTEM
- * admin sistem     -> ADMIN_SISTEM
- * OPERATOR DESA    -> OPERATOR_DESA
+ * ADMIN SISTEM  -> ADMIN_SISTEM
+ * admin sistem  -> ADMIN_SISTEM
+ * OPERATOR DESA -> OPERATOR_DESA
  */
 function normalizeRole(role: string): string {
     return role.trim().toUpperCase().replace(/\s+/g, "_");
@@ -52,9 +52,6 @@ function getForbiddenMessage(allowedRoles: string[]): string {
 
 /**
  * Middleware authorize utama.
- *
- * Digunakan untuk memberikan akses kepada satu
- * atau beberapa role sekaligus.
  */
 export const authorize = (...allowedRoles: string[]) => {
     const allowedSet = new Set(allowedRoles.map(normalizeRole));
@@ -68,7 +65,7 @@ export const authorize = (...allowedRoles: string[]) => {
         if (!req.user) {
             return next(
                 new AppError(
-                    "Sesi telah berakhir. Silakan login kembali",
+                    "Sesi telah berakhir. Silahkan login kembali",
                     401
                 )
             );
@@ -91,30 +88,19 @@ export const authorize = (...allowedRoles: string[]) => {
 
 /**
  * Middleware khusus berdasarkan role.
- *
- * Menggunakan authorize() agar tidak terjadi
- * duplikasi logika validasi role.
  */
 
 // Admin Sistem
-export const requireSystemAdmin = authorize(
-    "ADMIN SISTEM"
-);
+export const requireSystemAdmin = authorize("ADMIN SISTEM");
 
 // Operator Desa
-export const requireOperatorDesa = authorize(
-    "OPERATOR DESA"
-);
+export const requireOperatorDesa = authorize("OPERATOR DESA");
 
 // Operator Dukcapil
-export const requireOperatorDukcapil = authorize(
-    "OPERATOR DUKCAPIL"
-);
+export const requireOperatorDukcapil = authorize("OPERATOR DUKCAPIL");
 
 // Masyarakat
-export const requireMasyarakat = authorize(
-    "MASYARAKAT"
-);
+export const requireMasyarakat = authorize("MASYARAKAT");
 
 // Admin Sistem dan Operator Desa
 export const requireAdminOrOperatorDesa = authorize(
@@ -127,3 +113,4 @@ export const requireAdminOrOperatorDukcapil = authorize(
     "ADMIN SISTEM",
     "OPERATOR DUKCAPIL"
 );
+    
