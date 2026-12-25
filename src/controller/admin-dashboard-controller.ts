@@ -9,7 +9,9 @@ import {
     updateNotificationPreference as updateNotificationPreferenceService,
     getAdminUsers,
     getAdminOperators,
-    createAdminOperator
+    createAdminOperator,
+    getAdminOperatorDetail,
+    updateAdminOperator as updateAdminOperatorService
 } from "../service/admin-dashboard-service";
 
 import { prisma } from "../config/prisma";
@@ -679,5 +681,480 @@ export async function createAdminOperatorController(
         });
     } catch (error) {
         next(error);
+    }
+}
+
+export async function getAdminOperatorDetailController(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    try {
+        const id = String(req.params.id ?? "").trim();
+
+        // Validasi UUID
+        if (!UUID_REGEX.test(id)) {
+            return res.status(400).json({
+                errors: {
+                    id: [
+                        "ID operator tidak valid",
+                    ],
+                },
+            });
+        }
+
+        // Validasi sesi
+        const userId = req.user?.userId;
+
+        if (!userId) {
+            return res.status(401).json({
+                errors:
+                    "Sesi telah berakhir. Silahkan login kembali",
+            });
+        }
+
+        const operator = await getAdminOperatorDetail(id);
+
+        // Data tidak ditemukan atau bukan akun operator
+        if (!operator) {
+            return res.status(404).json({
+                errors: "Data operator tidak ditemukan",
+            });
+        }
+
+        return res.status(200).json({
+            message: "Detail operator berhasil dimuat",
+            data: operator,
+        });
+
+    } catch (error) {
+        return next(error);
+    }
+}
+
+// ==========================================
+// UPDATE ADMIN OPERATOR
+// ==========================================
+
+export async function updateAdminOperatorController(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    try {
+        // ==========================================
+        // GET PARAMS
+        // ==========================================
+
+        const userId = String(
+            req.params.userId ?? ""
+        ).trim();
+
+        const adminUserId = req.user?.userId;
+
+        // ==========================================
+        // GET REQUEST BODY
+        // ==========================================
+
+        const {
+            full_name,
+            username,
+            email,
+            phone_number,
+            password,
+            role,
+            assignment,
+        } = req.body ?? {};
+
+        const errors: Record<string, string[]> = {};
+
+        // ==========================================
+        // VALIDATE SESSION
+        // ==========================================
+
+        if (!adminUserId) {
+            throw new AppError(
+                "Sesi telah berakhir. Silahkan login kembali",
+                401
+            );
+        }
+
+        // ==========================================
+        // VALIDATE USER ID
+        // ==========================================
+
+        if (!UUID_REGEX.test(userId)) {
+            errors.userId = [
+                "ID operator tidak valid",
+            ];
+        }
+
+        // ==========================================
+        // VALIDATE FULL NAME
+        // ==========================================
+
+        if (
+            typeof full_name !== "string" ||
+            !full_name.trim()
+        ) {
+            errors.full_name = [
+                "Nama lengkap wajib diisi",
+            ];
+        } else if (full_name.trim().length > 150) {
+            errors.full_name = [
+                "Nama lengkap maksimal 150 karakter",
+            ];
+        }
+
+        // ==========================================
+        // VALIDATE USERNAME
+        // ==========================================
+
+        if (
+            typeof username !== "string" ||
+            !username.trim()
+        ) {
+            errors.username = [
+                "Username wajib diisi",
+            ];
+        } else if (
+            !/^[a-zA-Z0-9._-]{3,50}$/.test(
+                username.trim()
+            )
+        ) {
+            errors.username = [
+                "Username harus 3-50 karakter dan hanya boleh menggunakan huruf, angka, titik, underscore, atau strip",
+            ];
+        }
+
+        // ==========================================
+        // VALIDATE EMAIL
+        // ==========================================
+
+        if (
+            typeof email !== "string" ||
+            !email.trim()
+        ) {
+            errors.email = [
+                "Email wajib diisi",
+            ];
+        } else if (
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+                email.trim()
+            )
+        ) {
+            errors.email = [
+                "Format email tidak valid",
+            ];
+        }
+
+        // ==========================================
+        // VALIDATE PHONE NUMBER
+        // ==========================================
+
+        if (
+            typeof phone_number !== "string" ||
+            !phone_number.trim()
+        ) {
+            errors.phone_number = [
+                "Nomor telepon wajib diisi",
+            ];
+        } else if (
+            !/^\+?[0-9][0-9\s-]{7,18}$/.test(
+                phone_number.trim()
+            )
+        ) {
+            errors.phone_number = [
+                "Format nomor telepon tidak valid",
+            ];
+        }
+
+        // ==========================================
+        // VALIDATE PASSWORD
+        // ==========================================
+
+        let normalizedPassword: string | undefined;
+
+        if (password !== undefined && password !== null) {
+            if (typeof password !== "string") {
+                errors.password = [
+                    "Password harus berupa string",
+                ];
+            } else if (password.trim() !== "") {
+                if (
+                    password.length < 8 ||
+                    !/[A-Za-z]/.test(password) ||
+                    !/\d/.test(password)
+                ) {
+                    errors.password = [
+                        "Password minimal 8 karakter dan harus mengandung huruf serta angka",
+                    ];
+                } else {
+                    normalizedPassword = password;
+                }
+            }
+        }
+
+        // ==========================================
+        // VALIDATE ROLE
+        // ==========================================
+
+        const allowedRoles = [
+            "Operator Desa",
+            "Operator Dukcapil",
+        ];
+
+        if (
+            typeof role !== "string" ||
+            !allowedRoles.includes(role)
+        ) {
+            errors.role = [
+                "Role harus Operator Desa atau Operator Dukcapil",
+            ];
+        }
+
+        // ==========================================
+        // VALIDATE ASSIGNMENT OBJECT
+        // ==========================================
+
+        if (
+            !assignment ||
+            typeof assignment !== "object" ||
+            Array.isArray(assignment)
+        ) {
+            errors.assignment = [
+                "Assignment wajib berupa object",
+            ];
+        }
+
+        // ==========================================
+        // NORMALIZE WORK UNIT
+        // ==========================================
+
+        const rawWorkUnit = assignment?.work_unit;
+
+        let workUnit = "";
+
+        if (typeof rawWorkUnit === "string") {
+            workUnit = rawWorkUnit.trim();
+        } else if (
+            Array.isArray(rawWorkUnit) &&
+            rawWorkUnit.length === 1 &&
+            typeof rawWorkUnit[0] === "string"
+        ) {
+            workUnit = rawWorkUnit[0].trim();
+        }
+
+        if (!workUnit) {
+            errors.work_unit = [
+                "Unit kerja wajib diisi",
+            ];
+        } else if (workUnit.length > 150) {
+            errors.work_unit = [
+                "Unit kerja maksimal 150 karakter",
+            ];
+        }
+
+        // ==========================================
+        // NORMALIZE VILLAGE IDS
+        // Accept UUID or UUID[]
+        // ==========================================
+
+        const rawVillageIds = assignment?.village_id;
+
+        let assignedVillageIds: string[] = [];
+
+        if (rawVillageIds === undefined || rawVillageIds === null || rawVillageIds === "") {
+            assignedVillageIds = [];
+        } else if (typeof rawVillageIds === "string") {
+            assignedVillageIds = [
+                rawVillageIds.trim(),
+            ];
+        } else if (Array.isArray(rawVillageIds)) {
+            if (
+                !rawVillageIds.every(
+                    (id: unknown) =>
+                        typeof id === "string"
+                )
+            ) {
+                errors.village_id = [
+                    "ID desa harus berupa string UUID",
+                ];
+            } else {
+                assignedVillageIds = rawVillageIds.map(
+                    (id: string) => id.trim()
+                );
+            }
+        } else {
+            errors.village_id = [
+                "ID desa harus berupa UUID atau array UUID",
+            ];
+        }
+
+        // ==========================================
+        // VALIDATE VILLAGE UUID
+        // ==========================================
+
+        if (
+            assignedVillageIds.some(
+                (id) => !UUID_REGEX.test(id)
+            )
+        ) {
+            errors.village_id = [
+                "Terdapat ID desa yang tidak valid",
+            ];
+        }
+
+        if (
+            new Set(assignedVillageIds).size !==
+            assignedVillageIds.length
+        ) {
+            errors.village_id = [
+                "Terdapat ID desa yang duplikat",
+            ];
+        }
+
+        // ==========================================
+        // NORMALIZE DISTRICT IDS
+        // Accept UUID or UUID[]
+        // ==========================================
+
+        const rawDistrictIds = assignment?.district_id;
+
+        let assignedDistrictIds: string[] = [];
+
+        if (rawDistrictIds === undefined || rawDistrictIds === null || rawDistrictIds === "") {
+            assignedDistrictIds = [];
+        } else if (typeof rawDistrictIds === "string") {
+            assignedDistrictIds = [
+                rawDistrictIds.trim(),
+            ];
+        } else if (Array.isArray(rawDistrictIds)) {
+            if (
+                !rawDistrictIds.every(
+                    (id: unknown) =>
+                        typeof id === "string"
+                )
+            ) {
+                errors.district_id = [
+                    "ID kecamatan harus berupa string UUID",
+                ];
+            } else {
+                assignedDistrictIds = rawDistrictIds.map(
+                    (id: string) => id.trim()
+                );
+            }
+        } else {
+            errors.district_id = [
+                "ID kecamatan harus berupa UUID atau array UUID",
+            ];
+        }
+
+        // ==========================================
+        // VALIDATE DISTRICT UUID
+        // ==========================================
+
+        if (
+            assignedDistrictIds.some(
+                (id) => !UUID_REGEX.test(id)
+            )
+        ) {
+            errors.district_id = [
+                "Terdapat ID kecamatan yang tidak valid",
+            ];
+        }
+
+        if (
+            new Set(assignedDistrictIds).size !==
+            assignedDistrictIds.length
+        ) {
+            errors.district_id = [
+                "Terdapat ID kecamatan yang duplikat",
+            ];
+        }
+
+        // ==========================================
+        // VALIDATE ROLE ASSIGNMENT
+        // ==========================================
+
+        if (role === "Operator Desa") {
+            if (assignedVillageIds.length === 0) {
+                errors.village_id = [
+                    "Operator Desa wajib memiliki minimal satu desa",
+                ];
+            }
+
+            if (assignedDistrictIds.length === 0) {
+                errors.district_id = [
+                    "Operator Desa wajib memiliki minimal satu kecamatan",
+                ];
+            }
+        }
+
+        if (role === "Operator Dukcapil") {
+            if (
+                assignedVillageIds.length > 0 ||
+                assignedDistrictIds.length > 0
+            ) {
+                errors.assignment = [
+                    "Operator Dukcapil tidak boleh memiliki assignment desa atau kecamatan",
+                ];
+            }
+        }
+
+        // ==========================================
+        // RETURN VALIDATION ERRORS
+        // ==========================================
+
+        if (Object.keys(errors).length > 0) {
+            throw new AppError(
+                "Validasi gagal",
+                400,
+                errors
+            );
+        }
+
+        // ==========================================
+        // CALL SERVICE
+        // ==========================================
+
+        const result = await updateAdminOperatorService({
+            userId,
+            adminUserId,
+
+            fullName: full_name.trim(),
+
+            username: username.trim(),
+
+            email: email.trim().toLowerCase(),
+
+            phoneNumber: phone_number.trim(),
+
+            ...(normalizedPassword !== undefined
+                ? { password: normalizedPassword }
+                : {}),
+
+            role: role as
+                | "Operator Desa"
+                | "Operator Dukcapil",
+
+            workUnit,
+
+            assignedVillageIds,
+
+            assignedDistrictIds,
+        });
+
+        // ==========================================
+        // RESPONSE
+        // ==========================================
+
+        return res.status(200).json({
+            message: "Data operator berhasil diperbarui",
+            data: result,
+        });
+
+    } catch (error) {
+        return next(error);
     }
 }

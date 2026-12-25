@@ -5,9 +5,11 @@ import {
     createAdminOperatorController,
     getAdminAccountController,
     getAdminDashboardController,
+    getAdminOperatorDetailController,
     getAdminOperatorsController,
     getAdminUsersController,
     updateAdminAccountController,
+    updateAdminOperatorController,
     updateNotificationPreferenceController,
 } from "../controller/admin-dashboard-controller";
 
@@ -83,6 +85,21 @@ router.post(
     requireSystemAdmin,
     createAdminOperatorController
 );
+
+router.get(
+    "/operators/:id",
+    authenticate,
+    requireSystemAdmin,
+    getAdminOperatorDetailController
+);
+
+router.put(
+    "/operators/:userId",
+    authenticate,
+    requireSystemAdmin,
+    updateAdminOperatorController
+);
+
 
 
 export default router;

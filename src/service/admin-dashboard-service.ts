@@ -1080,3 +1080,535 @@ export async function createAdminOperator(
         throw error;
     }
 }
+
+export async function getAdminOperatorDetail(id: string) {
+    const operator = await prisma.user.findFirst({
+        where: {
+            id,
+            role: {
+                in: [
+                    UserRole.OPERATOR_DESA,
+                    UserRole.OPERATOR_DUKCAPIL,
+                ],
+            },
+        },
+        select: {
+            id: true,
+            fullName: true,
+            username: true,
+            email: true,
+            phoneNumber: true,
+            role: true,
+            workUnit: true,
+            isActive: true,
+            createdAt: true,
+
+            // Mendukung data penugasan lama melalui users.village_id
+            village: {
+                select: {
+                    id: true,
+                    name: true,
+                    district: {
+                        select: {
+                            id: true,
+                            name: true,
+                        },
+                    },
+                },
+            },
+
+            // Penugasan baru melalui operator_villages
+            assignedVillages: {
+                select: {
+                    village: {
+                        select: {
+                            id: true,
+                            name: true,
+                            district: {
+                                select: {
+                                    id: true,
+                                    name: true,
+                                },
+                            },
+                        },
+                    },
+                },
+                orderBy: {
+                    village: {
+                        name: "asc",
+                    },
+                },
+            },
+        },
+    });
+
+    if (!operator) {
+        return null;
+    }
+
+    const assignmentsMap = new Map();
+
+    // Kompatibilitas dengan data lama
+    if (
+        operator.role === UserRole.OPERATOR_DESA &&
+        operator.village
+    ) {
+        assignmentsMap.set(
+            operator.village.id,
+            operator.village
+        );
+    }
+
+    // Penugasan melalui operator_villages
+    if (operator.role === UserRole.OPERATOR_DESA) {
+        for (const item of operator.assignedVillages) {
+            assignmentsMap.set(
+                item.village.id,
+                item.village
+            );
+        }
+    }
+
+    const assignments = Array.from(
+        assignmentsMap.values()
+    ).map((village) => ({
+        village_id: village.id,
+        village_name: village.name,
+        district_id: village.district.id,
+        district_name: village.district.name,
+        work_unit: operator.workUnit,
+    }));
+
+    return {
+        id: operator.id,
+        full_name: operator.fullName,
+        username: operator.username,
+        email: operator.email,
+        phone_number: operator.phoneNumber,
+        role:
+            operator.role === UserRole.OPERATOR_DESA
+                ? "Operator Desa"
+                : "Operator Dukcapil",
+        status: operator.isActive ? "Aktif" : "Nonaktif",
+        registered_at: operator.createdAt.toISOString(),
+        assignments,
+    };
+}
+
+// ==========================================
+// UPDATE ADMIN OPERATOR
+// ==========================================
+
+interface UpdateAdminOperatorParams {
+    userId: string;
+    adminUserId: string;
+
+    fullName: string;
+    username: string;
+    email: string;
+    phoneNumber: string;
+
+    password?: string;
+
+    role:
+        | "Operator Desa"
+        | "Operator Dukcapil";
+
+    workUnit: string;
+
+    assignedVillageIds: string[];
+    assignedDistrictIds: string[];
+}
+
+export async function updateAdminOperator(
+    params: UpdateAdminOperatorParams
+) {
+    const {
+        userId,
+        adminUserId,
+        fullName,
+        username,
+        email,
+        phoneNumber,
+        password,
+        role,
+        workUnit,
+        assignedVillageIds,
+        assignedDistrictIds,
+    } = params;
+
+    // ==========================================
+    // NORMALIZE ASSIGNMENTS
+    // ==========================================
+
+    const villageIds = [
+        ...new Set(assignedVillageIds),
+    ];
+
+    const districtIds = [
+        ...new Set(assignedDistrictIds),
+    ];
+
+    const operatorRole =
+        role === "Operator Desa"
+            ? UserRole.OPERATOR_DESA
+            : UserRole.OPERATOR_DUKCAPIL;
+
+    // ==========================================
+    // VALIDATE ROLE ASSIGNMENT
+    // ==========================================
+
+    if (
+        operatorRole === UserRole.OPERATOR_DESA &&
+        villageIds.length === 0
+    ) {
+        throw new AppError(
+            "Operator Desa wajib memiliki minimal satu desa",
+            400
+        );
+    }
+
+    if (
+        operatorRole === UserRole.OPERATOR_DUKCAPIL &&
+        (
+            villageIds.length > 0 ||
+            districtIds.length > 0
+        )
+    ) {
+        throw new AppError(
+            "Operator Dukcapil tidak boleh memiliki assignment desa atau kecamatan",
+            400
+        );
+    }
+
+    // ==========================================
+    // CHECK EXISTING OPERATOR
+    // ==========================================
+
+    const existingOperator = await prisma.user.findFirst({
+        where: {
+            id: userId,
+            role: {
+                in: [
+                    UserRole.OPERATOR_DESA,
+                    UserRole.OPERATOR_DUKCAPIL,
+                ],
+            },
+        },
+        select: {
+            id: true,
+            isActive: true,
+        },
+    });
+
+    if (!existingOperator) {
+        throw new AppError(
+            "Data operator tidak ditemukan",
+            404
+        );
+    }
+
+    // ==========================================
+    // CHECK DUPLICATE USERNAME, EMAIL, PHONE
+    // ==========================================
+
+    const duplicateUser = await prisma.user.findFirst({
+        where: {
+            id: {
+                not: userId,
+            },
+            OR: [
+                { username },
+                { email },
+                { phoneNumber },
+            ],
+        },
+        select: {
+            username: true,
+            email: true,
+            phoneNumber: true,
+        },
+    });
+
+    if (duplicateUser) {
+        const errors: Record<string, string[]> = {};
+
+        if (duplicateUser.username === username) {
+            errors.username = [
+                "Username sudah digunakan",
+            ];
+        }
+
+        if (duplicateUser.email === email) {
+            errors.email = [
+                "Email sudah digunakan",
+            ];
+        }
+
+        if (duplicateUser.phoneNumber === phoneNumber) {
+            errors.phone_number = [
+                "Nomor telepon sudah digunakan",
+            ];
+        }
+
+        throw new AppError(
+            JSON.stringify(errors),
+            409
+        );
+    }
+
+    // ==========================================
+    // VALIDATE VILLAGE AND DISTRICT
+    // ==========================================
+
+    if (operatorRole === UserRole.OPERATOR_DESA) {
+        const villages = await prisma.village.findMany({
+            where: {
+                id: {
+                    in: villageIds,
+                },
+            },
+            select: {
+                id: true,
+                districtId: true,
+            },
+        });
+
+        // Pastikan semua desa ditemukan
+        if (villages.length !== villageIds.length) {
+            throw new AppError(
+                "Terdapat desa yang tidak ditemukan",
+                400
+            );
+        }
+
+        // Kecamatan diperoleh dari desa yang dipilih
+        const actualDistrictIds = [
+            ...new Set(
+                villages.map(
+                    (village) => village.districtId
+                )
+            ),
+        ].sort();
+
+        const submittedDistrictIds = [
+            ...districtIds,
+        ].sort();
+
+        // Pastikan kecamatan sesuai dengan desa
+        if (
+            actualDistrictIds.length !==
+                submittedDistrictIds.length ||
+            actualDistrictIds.some(
+                (id, index) =>
+                    id !== submittedDistrictIds[index]
+            )
+        ) {
+            throw new AppError(
+                "Daftar kecamatan tidak sesuai dengan desa yang dipilih",
+                400
+            );
+        }
+    }
+
+    // ==========================================
+    // HASH PASSWORD
+    // ==========================================
+
+    const passwordHash =
+        password && password.trim()
+            ? await bcrypt.hash(password, 12)
+            : undefined;
+
+    // ==========================================
+    // DATABASE TRANSACTION
+    // ==========================================
+
+    try {
+        const updatedOperator = await prisma.$transaction(
+            async (tx) => {
+
+                // ----------------------------------
+                // UPDATE USER
+                // ----------------------------------
+
+                await tx.user.update({
+                    where: {
+                        id: userId,
+                    },
+                    data: {
+                        fullName,
+                        username,
+                        email,
+                        phoneNumber,
+                        role: operatorRole,
+                        workUnit,
+
+                        // Operator menggunakan tabel
+                        // operator_villages.
+                        villageId: null,
+
+                        // Password hanya diperbarui
+                        // apabila password baru dikirim.
+                        ...(passwordHash
+                            ? { passwordHash }
+                            : {}),
+                    },
+                });
+
+                // ----------------------------------
+                // DELETE OLD ASSIGNMENTS
+                // ----------------------------------
+
+                await tx.operatorVillage.deleteMany({
+                    where: {
+                        userId,
+                    },
+                });
+
+                // ----------------------------------
+                // CREATE NEW ASSIGNMENTS
+                // ----------------------------------
+
+                if (
+                    operatorRole === UserRole.OPERATOR_DESA &&
+                    villageIds.length > 0
+                ) {
+                    await tx.operatorVillage.createMany({
+                        data: villageIds.map(
+                            (villageId) => ({
+                                userId,
+                                villageId,
+                                assignedBy: adminUserId,
+                            })
+                        ),
+                    });
+                }
+
+                // ----------------------------------
+                // GET UPDATED OPERATOR
+                // ----------------------------------
+
+                return tx.user.findUnique({
+                    where: {
+                        id: userId,
+                    },
+                    select: {
+                        id: true,
+                        fullName: true,
+                        username: true,
+                        email: true,
+                        phoneNumber: true,
+                        role: true,
+                        workUnit: true,
+                        isActive: true,
+
+                        assignedVillages: {
+                            select: {
+                                village: {
+                                    select: {
+                                        id: true,
+                                        name: true,
+
+                                        district: {
+                                            select: {
+                                                id: true,
+                                                name: true,
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                });
+            }
+        );
+
+        // ==========================================
+        // CHECK UPDATED DATA
+        // ==========================================
+
+        if (!updatedOperator) {
+            throw new AppError(
+                "Data operator gagal diperbarui",
+                500
+            );
+        }
+
+        // ==========================================
+        // FORMAT VILLAGES
+        // ==========================================
+
+        const villages =
+            updatedOperator.assignedVillages.map(
+                (item) => ({
+                    id: item.village.id,
+                    name: item.village.name,
+
+                    district: {
+                        id: item.village.district.id,
+                        name: item.village.district.name,
+                    },
+                })
+            );
+
+        // ==========================================
+        // FORMAT UNIQUE DISTRICTS
+        // ==========================================
+
+        const districts = [
+            ...new Map(
+                villages.map((village) => [
+                    village.district.id,
+                    village.district,
+                ])
+            ).values(),
+        ];
+
+        // ==========================================
+        // RESPONSE
+        // ==========================================
+
+        return {
+            id: updatedOperator.id,
+
+            full_name: updatedOperator.fullName,
+
+            username: updatedOperator.username,
+
+            email: updatedOperator.email,
+
+            phone_number: updatedOperator.phoneNumber,
+
+            role:
+                updatedOperator.role ===
+                UserRole.OPERATOR_DESA
+                    ? "Operator Desa"
+                    : "Operator Dukcapil",
+
+            work_unit: updatedOperator.workUnit,
+
+            assignment: {
+                district: districts,
+                village: villages,
+            },
+
+            is_active: updatedOperator.isActive,
+        };
+
+    } catch (error: any) {
+        if (error instanceof AppError) {
+            throw error;
+        }
+
+        if (error.code === "P2002") {
+            throw new AppError(
+                "Username, email, atau nomor telepon sudah digunakan",
+                409
+            );
+        }
+
+        throw error;
+    }
+}
