@@ -1,9 +1,11 @@
 
 import * as fs from "fs/promises";
 import path from "path";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { AppError } from "../util/app-error";
-import { decryptText } from "../util/crypto-helper";
+import { decryptText, hashNik } from "../util/crypto-helper";
+
 
 const TIME_ZONE = "Asia/Makassar";
 
@@ -438,5 +440,168 @@ export async function updateNotificationPreference(
         code: preference.code,
         title: preference.title,
         is_enabled: isEnabled,
+    };
+}
+
+interface GetAdminUsersParams {
+    search?: string;
+    villageId?: string;
+    status?: "Aktif" | "Nonaktif";
+    page: number;
+    size: number;
+}
+
+interface AdminUserRow {
+    id: string;
+    full_name: string;
+    username: string | null;
+    nik_encrypted: string;
+    phone_number: string;
+    district_name: string | null;
+    village_name: string | null;
+    registered_at: Date;
+    status: string;
+}
+
+export async function getAdminUsers(
+    params: GetAdminUsersParams
+) {
+    const {
+        search,
+        villageId,
+        status,
+        page,
+        size,
+    } = params;
+
+    const offset = (page - 1) * size;
+
+    // ==========================================
+    // BUILD FILTER
+    // ==========================================
+
+    const conditions: Prisma.Sql[] = [
+        Prisma.sql`u.role::text = 'MASYARAKAT'`,
+    ];
+
+    // Search nama, username, desa, kecamatan, dan NIK
+    if (search) {
+        const keyword = `%${search}%`;
+
+        const searchConditions: Prisma.Sql[] = [
+            Prisma.sql`u.full_name ILIKE ${keyword}`,
+            Prisma.sql`COALESCE(u.username, '') ILIKE ${keyword}`,
+            Prisma.sql`COALESCE(v.name, '') ILIKE ${keyword}`,
+            Prisma.sql`COALESCE(d.name, '') ILIKE ${keyword}`,
+        ];
+
+        // NIK disimpan dalam bentuk hash.
+        // Pencarian NIK menggunakan exact match.
+        if (/^\d{16}$/.test(search)) {
+            const nikHash = hashNik(search);
+
+            searchConditions.push(
+                Prisma.sql`u.nik_hash = ${nikHash}`
+            );
+        }
+
+        conditions.push(
+            Prisma.sql`(${Prisma.join(searchConditions, " OR ")})`
+        );
+    }
+
+    // Filter desa
+    if (villageId) {
+        conditions.push(
+            Prisma.sql`u.village_id = ${villageId}::uuid`
+        );
+    }
+
+    // Filter status
+    if (status === "Aktif") {
+        conditions.push(
+            Prisma.sql`u.is_active = TRUE`
+        );
+    } else if (status === "Nonaktif") {
+        conditions.push(
+            Prisma.sql`u.is_active = FALSE`
+        );
+    }
+
+    const whereClause = Prisma.sql`
+        WHERE ${Prisma.join(conditions, " AND ")}
+    `;
+
+    // ==========================================
+    // GET TOTAL DATA
+    // ==========================================
+
+    const countResult = await prisma.$queryRaw<
+        Array<{ total_data: number }>
+    >`
+        SELECT COUNT(*)::int AS total_data
+        FROM users u
+        LEFT JOIN villages v
+            ON v.id = u.village_id
+        LEFT JOIN districts d
+            ON d.id = v.district_id
+        ${whereClause}
+    `;
+
+    const totalData = countResult[0]?.total_data ?? 0;
+
+    // ==========================================
+    // GET USERS
+    // ==========================================
+
+    const users = await prisma.$queryRaw<AdminUserRow[]>`
+        SELECT
+            u.id::text AS id,
+            u.full_name,
+            u.username,
+            u.nik_encrypted,
+            u.phone_number,
+            d.name AS district_name,
+            v.name AS village_name,
+            u.created_at AS registered_at,
+            CASE
+                WHEN u.is_active = TRUE THEN 'AKTIF'
+                ELSE 'NONAKTIF'
+            END AS status
+        FROM users u
+        LEFT JOIN villages v
+            ON v.id = u.village_id
+        LEFT JOIN districts d
+            ON d.id = v.district_id
+        ${whereClause}
+        ORDER BY u.created_at DESC
+        LIMIT ${size}
+        OFFSET ${offset}
+    `;
+
+    // ==========================================
+    // FORMAT RESPONSE
+    // ==========================================
+
+    const data = users.map((user) => ({
+        id: user.id,
+        full_name: user.full_name,
+        username: user.username,
+        nik: decryptText(user.nik_encrypted),
+        phone_number: user.phone_number,
+        district_name: user.district_name,
+        village_name: user.village_name,
+        registered_at: user.registered_at.toISOString(),
+        status: user.status,
+    }));
+
+    return {
+        data,
+        paging: {
+            current_page: page,
+            total_page: Math.ceil(totalData / size),
+            size,
+            total_data: totalData,
+        },
     };
 }

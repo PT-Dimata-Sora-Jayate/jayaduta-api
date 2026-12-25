@@ -7,6 +7,7 @@ import {
     getAdminDashboard,
     updateAdminAccount,
     updateNotificationPreference as updateNotificationPreferenceService,
+    getAdminUsers
 } from "../service/admin-dashboard-service";
 
 import { prisma } from "../config/prisma";
@@ -303,6 +304,118 @@ export async function updateNotificationPreferenceController(
         return res.status(200).json({
             message: "Preferensi notifikasi berhasil diperbarui",
             data,
+        });
+
+    } catch (error) {
+        return next(error);
+    }
+}
+export async function getAdminUsersController(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    try {
+        // ==========================================
+        // GET QUERY PARAMETERS
+        // ==========================================
+
+        const search = String(req.query.search ?? "").trim();
+
+        const villageId = String(
+            req.query.village_id ?? ""
+        ).trim();
+
+        const status = String(
+            req.query.status ?? ""
+        ).trim();
+
+        const page = Number(req.query.page ?? 1);
+        const size = Number(req.query.size ?? 10);
+
+        // ==========================================
+        // VALIDATION
+        // ==========================================
+
+        const errors: Record<string, string[]> = {};
+
+        // Validasi search
+        if (search.length > 150) {
+            errors.search = [
+                "Pencarian maksimal 150 karakter",
+            ];
+        }
+
+        // Validasi village_id
+        const uuidRegex =
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+        if (villageId && !uuidRegex.test(villageId)) {
+            errors.village_id = [
+                "ID desa tidak valid",
+            ];
+        }
+
+        // Validasi status
+        if (
+            status &&
+            !["Aktif", "Nonaktif"].includes(status)
+        ) {
+            errors.status = [
+                "Status harus Aktif atau Nonaktif",
+            ];
+        }
+
+        // Validasi page
+        if (
+            !Number.isInteger(page) ||
+            page < 1
+        ) {
+            errors.page = [
+                "Halaman harus berupa integer minimal 1",
+            ];
+        }
+
+        // Validasi size
+        if (
+            !Number.isInteger(size) ||
+            size < 1 ||
+            size > 100
+        ) {
+            errors.size = [
+                "Ukuran halaman harus antara 1 sampai 100",
+            ];
+        }
+
+        if (Object.keys(errors).length > 0) {
+            throw new AppError(
+                JSON.stringify(errors),
+                400
+            );
+        }
+
+        // ==========================================
+        // CALL SERVICE
+        // ==========================================
+
+        const result = await getAdminUsers({
+            ...(search ? { search } : {}),
+            ...(villageId ? { villageId } : {}),
+            ...(status
+                ? { status: status as "Aktif" | "Nonaktif" }
+                : {}),
+            page,
+            size,
+        });
+
+        // ==========================================
+        // RESPONSE
+        // ==========================================
+
+        return res.status(200).json({
+            message: "Daftar pengguna berhasil dimuat",
+            data: result.data,
+            paging: result.paging,
         });
 
     } catch (error) {

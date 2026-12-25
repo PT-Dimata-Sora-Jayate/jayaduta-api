@@ -4,6 +4,7 @@ import { Router } from "express";
 import {
     getAdminAccountController,
     getAdminDashboardController,
+    getAdminUsersController,
     updateAdminAccountController,
     updateNotificationPreferenceController,
 } from "../controller/admin-dashboard-controller";
@@ -57,6 +58,13 @@ router.put(
     requireSystemAdmin,
     uploadPhotoMiddleware.single("avatar"),
     updateAdminAccountController
+);
+
+router.get(
+    "/users",
+    authenticate,
+    requireSystemAdmin,
+    getAdminUsersController
 );
 
 export default router;
