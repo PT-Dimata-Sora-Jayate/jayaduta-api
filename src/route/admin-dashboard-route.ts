@@ -2,6 +2,7 @@
 import { Router } from "express";
 
 import {
+    createAdminOperatorController,
     getAdminAccountController,
     getAdminDashboardController,
     getAdminOperatorsController,
@@ -74,5 +75,14 @@ router.get(
     requireSystemAdmin,
     getAdminOperatorsController
 );
+
+
+router.post(
+    "/operators",
+    authenticate,
+    requireSystemAdmin,
+    createAdminOperatorController
+);
+
 
 export default router;

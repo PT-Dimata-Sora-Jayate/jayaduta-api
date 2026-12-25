@@ -8,16 +8,21 @@ import {
     updateAdminAccount,
     updateNotificationPreference as updateNotificationPreferenceService,
     getAdminUsers,
-    getAdminOperators
+    getAdminOperators,
+    createAdminOperator
 } from "../service/admin-dashboard-service";
 
 import { prisma } from "../config/prisma";
 import { decryptText } from "../util/crypto-helper";
 import { AppError } from "../util/app-error";
+import { UserRole } from "@prisma/client";
 
 // ==========================================
 // GET ADMIN DASHBOARD
 // ==========================================
+
+const UUID_REGEX =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export async function getAdminDashboardController(
     req: Request,
@@ -474,6 +479,203 @@ export async function getAdminOperatorsController(
             message: "Daftar operator berhasil dimuat",
             data: result.data,
             paging: result.paging,
+        });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function createAdminOperatorController(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    try {
+        const body = req.body ?? {};
+
+        const errors: Record<string, string> = {};
+
+        const fullName =
+            typeof body.full_name === "string"
+                ? body.full_name.trim()
+                : "";
+
+        const nik =
+            typeof body.nik === "string"
+                ? body.nik.trim()
+                : "";
+
+        const username =
+            typeof body.username === "string"
+                ? body.username.trim()
+                : "";
+
+        const email =
+            typeof body.email === "string"
+                ? body.email.trim().toLowerCase()
+                : "";
+
+        const phoneNumber =
+            typeof body.phone_number === "string"
+                ? body.phone_number.trim()
+                : "";
+
+        const password =
+            typeof body.password === "string"
+                ? body.password
+                : "";
+
+        // Validasi nama
+        if (!fullName) {
+            errors.full_name = "Nama lengkap wajib diisi";
+        } else if (fullName.length > 150) {
+            errors.full_name =
+                "Nama lengkap maksimal 150 karakter";
+        }
+
+        // Validasi NIK
+        if (!/^\d{16}$/.test(nik)) {
+            errors.nik = "NIK harus terdiri dari 16 digit";
+        }
+
+        // Validasi username
+        if (!username) {
+            errors.username = "Username wajib diisi";
+        } else if (
+            username.length < 3 ||
+            username.length > 50 ||
+            !/^[a-zA-Z0-9._-]+$/.test(username)
+        ) {
+            errors.username =
+                "Username harus 3-50 karakter dan hanya boleh berisi huruf, angka, titik, garis bawah, atau tanda hubung";
+        }
+
+        // Validasi email
+        if (
+            !email ||
+            email.length > 150 ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+        ) {
+            errors.email = "Format email tidak valid";
+        }
+
+        // Validasi nomor telepon
+        if (!/^\+?\d{8,20}$/.test(phoneNumber)) {
+            errors.phone_number =
+                "Nomor telepon harus terdiri dari 8-20 digit";
+        }
+
+        // Validasi password
+        if (
+            password.length < 8 ||
+            !/[A-Za-z]/.test(password) ||
+            !/\d/.test(password)
+        ) {
+            errors.password =
+                "Password minimal 8 karakter dan harus mengandung huruf serta angka";
+        }
+
+        // Normalisasi role
+        let role: UserRole | null = null;
+
+        if (
+            body.role === "Operator Desa" ||
+            body.role === "OPERATOR_DESA"
+        ) {
+            role = UserRole.OPERATOR_DESA;
+        } else if (
+            body.role === "Operator Dukcapil" ||
+            body.role === "OPERATOR_DUKCAPIL"
+        ) {
+            role = UserRole.OPERATOR_DUKCAPIL;
+        } else {
+            errors.role =
+                "Role harus Operator Desa atau Operator Dukcapil";
+        }
+
+        // Validasi assigned_village_ids
+        const rawVillageIds = body.assigned_village_ids;
+
+        let assignedVillageIds: string[] = [];
+
+        if (rawVillageIds !== undefined) {
+            if (
+                !Array.isArray(rawVillageIds) ||
+                !rawVillageIds.every(
+                    (id: unknown) => typeof id === "string"
+                )
+            ) {
+                errors.assigned_village_ids =
+                    "Penugasan desa harus berupa array ID desa";
+            } else {
+                assignedVillageIds = rawVillageIds.map(
+                    (id: string) => id.trim()
+                );
+
+                if (
+                    assignedVillageIds.some(
+                        (id) => !UUID_REGEX.test(id)
+                    )
+                ) {
+                    errors.assigned_village_ids =
+                        "Terdapat format UUID desa yang tidak valid";
+                } else if (
+                    new Set(assignedVillageIds).size !==
+                    assignedVillageIds.length
+                ) {
+                    errors.assigned_village_ids =
+                        "Terdapat ID desa yang duplikat";
+                }
+            }
+        }
+
+        if (role === UserRole.OPERATOR_DESA) {
+            if (assignedVillageIds.length === 0) {
+                errors.assigned_village_ids =
+                    "Operator Desa wajib memiliki minimal satu desa";
+            }
+        }
+
+        if (
+            role === UserRole.OPERATOR_DUKCAPIL &&
+            assignedVillageIds.length > 0
+        ) {
+            errors.assigned_village_ids =
+                "Operator Dukcapil tidak boleh ditugaskan ke desa";
+        }
+
+        if (Object.keys(errors).length > 0) {
+            throw new AppError(
+                "Validasi gagal",
+                400,
+                errors
+            );
+        }
+
+        const adminUserId = req.user?.userId;
+
+        if (!adminUserId) {
+            throw new AppError(
+                "Sesi telah berakhir. Silahkan login kembali",
+                401
+            );
+        }
+
+        const data = await createAdminOperator({
+            fullName,
+            nik,
+            username,
+            email,
+            phoneNumber,
+            password,
+            role: role!,
+            assignedVillageIds,
+            adminUserId,
+        });
+
+        return res.status(201).json({
+            message: "Akun operator berhasil ditambahkan",
+            data,
         });
     } catch (error) {
         next(error);

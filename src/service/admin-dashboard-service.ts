@@ -1,10 +1,11 @@
 
 import * as fs from "fs/promises";
 import path from "path";
-import { Prisma } from "@prisma/client";
+import { Prisma, UserRole } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { AppError } from "../util/app-error";
-import { decryptText, hashNik } from "../util/crypto-helper";
+import { decryptText, encryptText, hashNik } from "../util/crypto-helper";
+import bcrypt from "bcrypt";
 
 
 const TIME_ZONE = "Asia/Makassar";
@@ -798,4 +799,284 @@ export async function getAdminOperators(
             total_data: totalData,
         },
     };
+}
+
+export interface CreateOperatorParams {
+    fullName: string;
+    nik: string;
+    username: string;
+    email: string;
+    phoneNumber: string;
+    password: string;
+    role: UserRole;
+    assignedVillageIds: string[];
+    adminUserId: string;
+}
+
+function throwValidationError(
+    errors: Record<string, string>
+): never {
+    throw new AppError(
+        "Validasi gagal",
+        400,
+        errors
+    );
+}
+
+export async function createAdminOperator(
+    params: CreateOperatorParams
+) {
+    const {
+        fullName,
+        nik,
+        username,
+        email,
+        phoneNumber,
+        password,
+        role,
+        assignedVillageIds,
+        adminUserId,
+    } = params;
+
+    const normalizedNik = nik.trim();
+    const normalizedUsername = username.trim().toLowerCase();
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedPhone = phoneNumber.trim();
+
+    const errors: Record<string, string> = {};
+
+    // Validasi role
+    if (
+        role !== UserRole.OPERATOR_DESA &&
+        role !== UserRole.OPERATOR_DUKCAPIL
+    ) {
+        errors.role = "Role operator tidak valid";
+    }
+
+    // Validasi NIK
+    if (!/^\d{16}$/.test(normalizedNik)) {
+        errors.nik = "NIK harus terdiri dari 16 digit";
+    }
+
+    // Validasi penugasan desa
+    if (role === UserRole.OPERATOR_DESA) {
+        if (assignedVillageIds.length === 0) {
+            errors.assigned_village_ids =
+                "Operator Desa wajib memiliki minimal satu desa";
+        }
+    }
+
+    if (
+        role === UserRole.OPERATOR_DUKCAPIL &&
+        assignedVillageIds.length > 0
+    ) {
+        errors.assigned_village_ids =
+            "Operator Dukcapil tidak boleh ditugaskan ke desa";
+    }
+
+    // Validasi duplikasi ID desa
+    if (
+        new Set(assignedVillageIds).size !==
+        assignedVillageIds.length
+    ) {
+        errors.assigned_village_ids =
+            "Terdapat ID desa yang duplikat";
+    }
+
+    if (Object.keys(errors).length > 0) {
+        throwValidationError(errors);
+    }
+
+    const nikHash = hashNik(normalizedNik);
+
+    // Cek data unik sebelum membuat akun
+    const existingUser = await prisma.user.findFirst({
+        where: {
+            OR: [
+                { nikHash },
+                { username: normalizedUsername },
+                { email: normalizedEmail },
+                { phoneNumber: normalizedPhone },
+            ],
+        },
+        select: {
+            nikHash: true,
+            username: true,
+            email: true,
+            phoneNumber: true,
+        },
+    });
+
+    if (existingUser) {
+        const duplicateErrors: Record<string, string> = {};
+
+        if (existingUser.nikHash === nikHash) {
+            duplicateErrors.nik = "NIK sudah terdaftar";
+        }
+
+        if (existingUser.username === normalizedUsername) {
+            duplicateErrors.username = "Username sudah digunakan";
+        }
+
+        if (existingUser.email === normalizedEmail) {
+            duplicateErrors.email = "Email sudah digunakan";
+        }
+
+        if (existingUser.phoneNumber === normalizedPhone) {
+            duplicateErrors.phone_number =
+                "Nomor telepon sudah digunakan";
+        }
+
+        throwValidationError(duplicateErrors);
+    }
+
+    // Enkripsi NIK dan hash password
+    const nikEncrypted = encryptText(normalizedNik);
+    const passwordHash = await bcrypt.hash(password, 12);
+
+    try {
+        return await prisma.$transaction(async (tx) => {
+            // Pastikan seluruh desa tersedia
+            let villages: Array<{
+                id: string;
+                name: string;
+            }> = [];
+
+            if (role === UserRole.OPERATOR_DESA) {
+                villages = await tx.village.findMany({
+                    where: {
+                        id: {
+                            in: assignedVillageIds,
+                        },
+                    },
+                    select: {
+                        id: true,
+                        name: true,
+                    },
+                });
+
+                if (villages.length !== assignedVillageIds.length) {
+                    throw new AppError(
+                        "Satu atau beberapa desa tidak ditemukan",
+                        400,
+                        {
+                            assigned_village_ids:
+                                "Pastikan seluruh ID desa valid",
+                        }
+                    );
+                }
+            }
+
+            // Buat akun operator
+            const user = await tx.user.create({
+                data: {
+                    fullName: fullName.trim(),
+                    nikEncrypted,
+                    nikHash,
+                    username: normalizedUsername,
+                    email: normalizedEmail,
+                    phoneNumber: normalizedPhone,
+                    passwordHash,
+                    role,
+                    villageId: null,
+                    isActive: true,
+                    isOnLeave: false,
+                },
+                select: {
+                    id: true,
+                    fullName: true,
+                    username: true,
+                    email: true,
+                    phoneNumber: true,
+                    role: true,
+                    isActive: true,
+                    createdAt: true,
+                },
+            });
+
+            // Penugasan khusus Operator Desa
+            if (
+                role === UserRole.OPERATOR_DESA &&
+                assignedVillageIds.length > 0
+            ) {
+                await tx.operatorVillage.createMany({
+                    data: assignedVillageIds.map((villageId) => ({
+                        userId: user.id,
+                        villageId,
+                        assignedBy: adminUserId,
+                    })),
+                });
+            }
+
+            return {
+                id: user.id,
+                full_name: user.fullName,
+                username: user.username,
+                email: user.email,
+                phone_number: user.phoneNumber,
+                role:
+                    user.role === UserRole.OPERATOR_DESA
+                        ? "Operator Desa"
+                        : "Operator Dukcapil",
+                status: user.isActive ? "Aktif" : "Nonaktif",
+                assigned_villages: villages.map((village) => ({
+                    id: village.id,
+                    name: village.name,
+                })),
+                created_at: user.createdAt.toISOString(),
+            };
+        });
+    } catch (error) {
+        if (
+            error instanceof
+            Prisma.PrismaClientKnownRequestError
+        ) {
+            if (error.code === "P2002") {
+                const target = error.meta?.target;
+                const targets = Array.isArray(target)
+                    ? target.map(String)
+                    : [String(target ?? "")];
+
+                const duplicateErrors: Record<string, string> = {};
+
+                if (
+                    targets.some((field) =>
+                        ["nikHash", "nik_hash"].includes(field)
+                    )
+                ) {
+                    duplicateErrors.nik = "NIK sudah terdaftar";
+                }
+
+                if (targets.includes("username")) {
+                    duplicateErrors.username =
+                        "Username sudah digunakan";
+                }
+
+                if (targets.includes("email")) {
+                    duplicateErrors.email =
+                        "Email sudah digunakan";
+                }
+
+                if (
+                    targets.some((field) =>
+                        ["phoneNumber", "phone_number"].includes(field)
+                    )
+                ) {
+                    duplicateErrors.phone_number =
+                        "Nomor telepon sudah digunakan";
+                }
+
+                if (Object.keys(duplicateErrors).length > 0) {
+                    throwValidationError(duplicateErrors);
+                }
+
+                throw new AppError(
+                    "Data operator sudah terdaftar",
+                    409
+                );
+            }
+        }
+
+        throw error;
+    }
 }
