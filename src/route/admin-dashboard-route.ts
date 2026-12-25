@@ -5,12 +5,18 @@ import {
     getAdminAccountController,
     getAdminDashboardController,
     updateAdminAccountController,
+    updateNotificationPreferenceController,
 } from "../controller/admin-dashboard-controller";
 
 import { authenticate } from "../middleware/authenticate";
 import { requireSystemAdmin } from "../middleware/authorize";
 import { uploadPhotoMiddleware } from "../middleware/upload";
+
 const router = Router();
+
+// ==========================================
+// ADMIN DASHBOARD
+// ==========================================
 
 router.get(
     "/dashboard",
@@ -19,12 +25,31 @@ router.get(
     getAdminDashboardController
 );
 
+// ==========================================
+// GET ADMIN ACCOUNT
+// ==========================================
+
 router.get(
     "/account",
     authenticate,
     requireSystemAdmin,
     getAdminAccountController
 );
+
+// ==========================================
+// UPDATE NOTIFICATION PREFERENCES
+// ==========================================
+
+router.put(
+    "/account/notification-preferences",
+    authenticate,
+    requireSystemAdmin,
+    updateNotificationPreferenceController
+);
+
+// ==========================================
+// UPDATE ADMIN ACCOUNT
+// ==========================================
 
 router.put(
     "/account",

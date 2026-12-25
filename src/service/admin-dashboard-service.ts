@@ -350,30 +350,93 @@ export async function updateAdminAccount(
     }
 
     function getLocalAvatarPath(avatarUrl: string): string | null {
-    try {
-        const pathname = new URL(avatarUrl).pathname;
+        try {
+            const pathname = new URL(avatarUrl).pathname;
 
-        const prefix = "/uploads/avatars/";
+            const prefix = "/uploads/avatars/";
 
-        if (!pathname.startsWith(prefix)) {
+            if (!pathname.startsWith(prefix)) {
+                return null;
+            }
+
+            const filename = path.basename(pathname);
+
+            // Pastikan hanya menghapus file di folder avatar
+            if (!filename || filename !== path.basename(pathname)) {
+                return null;
+            }
+
+            return path.resolve(
+                process.cwd(),
+                "uploads",
+                "avatars",
+                filename
+            );
+        } catch {
             return null;
         }
-
-        const filename = path.basename(pathname);
-
-        // Pastikan hanya menghapus file di folder avatar
-        if (!filename || filename !== path.basename(pathname)) {
-            return null;
-        }
-
-        return path.resolve(
-            process.cwd(),
-            "uploads",
-            "avatars",
-            filename
-        );
-    } catch {
-        return null;
     }
 }
+
+interface UpdateNotificationPreferenceParams {
+    userId: string;
+    preferenceId: string;
+    isEnabled: boolean;
+}
+
+export async function updateNotificationPreference(
+    params: UpdateNotificationPreferenceParams
+) {
+    const {
+        userId,
+        preferenceId,
+        isEnabled,
+    } = params;
+
+    // Cari master notification preference
+    const preference = await prisma.notificationPreference.findFirst({
+        where: {
+            id: preferenceId,
+            isActive: true,
+        },
+        select: {
+            id: true,
+            code: true,
+            title: true,
+        },
+    });
+
+    if (!preference) {
+        throw new AppError(
+            "Preferensi notifikasi tidak ditemukan",
+            404
+        );
+    }
+
+    // Insert atau update konfigurasi pengguna
+    await prisma.userNotificationPreference.upsert({
+        where: {
+            userId_preferenceId: {
+                userId,
+                preferenceId,
+            },
+        },
+        update: {
+            isEnabled,
+            updatedAt: new Date(),
+        },
+        create: {
+            userId,
+            preferenceId,
+            isEnabled,
+            updatedAt: new Date(),
+        },
+    });
+
+    return {
+        preference_id: preference.id,
+        code: preference.code,
+        title: preference.title,
+        is_enabled: isEnabled,
+    };
 }

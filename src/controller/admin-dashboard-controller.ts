@@ -2,11 +2,21 @@
 import { Request, Response, NextFunction } from "express";
 import fs from "fs/promises";
 import path from "path";
-import { getAdminDashboard, updateAdminAccount } from "../service/admin-dashboard-service";
+
+import {
+    getAdminDashboard,
+    updateAdminAccount,
+    updateNotificationPreference as updateNotificationPreferenceService,
+} from "../service/admin-dashboard-service";
 
 import { prisma } from "../config/prisma";
 import { decryptText } from "../util/crypto-helper";
 import { AppError } from "../util/app-error";
+
+// ==========================================
+// GET ADMIN DASHBOARD
+// ==========================================
+
 export async function getAdminDashboardController(
     req: Request,
     res: Response,
@@ -20,9 +30,13 @@ export async function getAdminDashboardController(
             data: dashboard,
         });
     } catch (error) {
-        next(error);
+        return next(error);
     }
 }
+
+// ==========================================
+// GET ADMIN ACCOUNT SERVICE
+// ==========================================
 
 export async function getAdminAccount(userId: string) {
     // 1. Ambil profil admin
@@ -42,7 +56,7 @@ export async function getAdminAccount(userId: string) {
     });
 
     if (!user) {
-        throw new Error("Data akun tidak ditemukan");
+        throw new AppError("Data akun tidak ditemukan", 404);
     }
 
     // 2. Ambil preferensi notifikasi
@@ -103,8 +117,8 @@ export async function getAdminAccount(userId: string) {
                 : user.role,
             avatar_url: user.avatarUrl,
             nik: user.nikEncrypted
-    ? decryptText(user.nikEncrypted)
-    : null,
+                ? decryptText(user.nikEncrypted)
+                : null,
             email: user.email,
             phone_number: user.phoneNumber,
         },
@@ -115,6 +129,10 @@ export async function getAdminAccount(userId: string) {
     };
 }
 
+// ==========================================
+// GET ADMIN ACCOUNT CONTROLLER
+// ==========================================
+
 export async function getAdminAccountController(
     req: Request,
     res: Response,
@@ -124,9 +142,10 @@ export async function getAdminAccountController(
         const userId = req.user?.userId;
 
         if (!userId) {
-            return res.status(401).json({
-                errors: "Sesi telah berakhir. Silahkan login kembali",
-            });
+            throw new AppError(
+                "Sesi telah berakhir. Silahkan login kembali",
+                401
+            );
         }
 
         const account = await getAdminAccount(userId);
@@ -136,9 +155,13 @@ export async function getAdminAccountController(
             data: account,
         });
     } catch (error) {
-        next(error);
+        return next(error);
     }
 }
+
+// ==========================================
+// UPDATE ADMIN ACCOUNT CONTROLLER
+// ==========================================
 
 export async function updateAdminAccountController(
     req: Request,
@@ -179,19 +202,19 @@ export async function updateAdminAccountController(
         // Validasi nomor telepon
         if (!phoneNumber) {
             errors.phone_number = [
-                "Nomor telepon wajib diisi"
+                "Nomor telepon wajib diisi",
             ];
         } else {
             const phoneRegex = /^\+?[0-9][0-9\s-]{7,18}$/;
 
             if (!phoneRegex.test(phoneNumber)) {
                 errors.phone_number = [
-                    "Format nomor telepon tidak valid"
+                    "Format nomor telepon tidak valid",
                 ];
             }
         }
 
-        // Semua validasi dikembalikan sekaligus
+        // Kembalikan seluruh error validasi
         if (Object.keys(errors).length > 0) {
             throw new AppError(
                 JSON.stringify(errors),
@@ -212,6 +235,7 @@ export async function updateAdminAccountController(
         });
 
     } catch (error) {
+        // Hapus file avatar jika proses update gagal
         if (req.file?.filename) {
             const filePath = path.join(
                 process.cwd(),
@@ -224,6 +248,64 @@ export async function updateAdminAccountController(
             await fs.unlink(filePath).catch(() => undefined);
         }
 
+        return next(error);
+    }
+}
+
+// ==========================================
+// UPDATE NOTIFICATION PREFERENCE CONTROLLER
+// ==========================================
+
+export async function updateNotificationPreferenceController(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    try {
+        const userId = req.user?.userId;
+
+        if (!userId) {
+            throw new AppError(
+                "Sesi telah berakhir. Silahkan login kembali",
+                401
+            );
+        }
+
+        // Validasi request body
+        const preferences = req.body?.preferences;
+
+        const uuidRegex =
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+        if (
+            !preferences ||
+            typeof preferences !== "object" ||
+            Array.isArray(preferences) ||
+            typeof preferences.preference_id !== "string" ||
+            !uuidRegex.test(preferences.preference_id) ||
+            typeof preferences.is_enabled !== "boolean"
+        ) {
+            return res.status(400).json({
+                errors: {
+                    preferences: [
+                        "Nilai preferensi notifikasi tidak valid",
+                    ],
+                },
+            });
+        }
+
+        const data = await updateNotificationPreferenceService({
+            userId,
+            preferenceId: preferences.preference_id,
+            isEnabled: preferences.is_enabled,
+        });
+
+        return res.status(200).json({
+            message: "Preferensi notifikasi berhasil diperbarui",
+            data,
+        });
+
+    } catch (error) {
         return next(error);
     }
 }
