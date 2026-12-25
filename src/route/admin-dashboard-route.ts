@@ -4,6 +4,7 @@ import { Router } from "express";
 import {
     getAdminAccountController,
     getAdminDashboardController,
+    getAdminOperatorsController,
     getAdminUsersController,
     updateAdminAccountController,
     updateNotificationPreferenceController,
@@ -65,6 +66,13 @@ router.get(
     authenticate,
     requireSystemAdmin,
     getAdminUsersController
+);
+
+router.get(
+    "/operators",
+    authenticate,
+    requireSystemAdmin,
+    getAdminOperatorsController
 );
 
 export default router;

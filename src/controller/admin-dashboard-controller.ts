@@ -7,7 +7,8 @@ import {
     getAdminDashboard,
     updateAdminAccount,
     updateNotificationPreference as updateNotificationPreferenceService,
-    getAdminUsers
+    getAdminUsers,
+    getAdminOperators
 } from "../service/admin-dashboard-service";
 
 import { prisma } from "../config/prisma";
@@ -420,5 +421,61 @@ export async function getAdminUsersController(
 
     } catch (error) {
         return next(error);
+    }
+}
+
+export async function getAdminOperatorsController(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    try {
+        const search =
+            typeof req.query.search === "string"
+                ? req.query.search
+                : undefined;
+
+        const role =
+            typeof req.query.role === "string"
+                ? req.query.role
+                : undefined;
+
+        const villageId =
+            typeof req.query.village_id === "string"
+                ? req.query.village_id
+                : undefined;
+
+        const page = Math.max(
+            1,
+            Number(req.query.page) || 1
+        );
+
+        const size = Math.max(
+            1,
+            Number(req.query.size) || 10
+        );
+
+        const operatorRole =
+            role === "Operator Desa" || role === "Operator Dukcapil"
+                ? role
+                : undefined;
+
+        const result = await getAdminOperators({
+            ...(search !== undefined ? { search } : {}),
+            ...(operatorRole !== undefined
+                ? { role: operatorRole }
+                : {}),
+            ...(villageId !== undefined ? { villageId } : {}),
+            page,
+            size,
+        });
+
+        return res.status(200).json({
+            message: "Daftar operator berhasil dimuat",
+            data: result.data,
+            paging: result.paging,
+        });
+    } catch (error) {
+        next(error);
     }
 }

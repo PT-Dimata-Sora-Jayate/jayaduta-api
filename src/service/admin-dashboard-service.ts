@@ -605,3 +605,197 @@ export async function getAdminUsers(
         },
     };
 }
+
+
+interface GetAdminOperatorsParams {
+    search?: string;
+    role?: "Operator Desa" | "Operator Dukcapil";
+    villageId?: string;
+    page: number;
+    size: number;
+}
+
+interface AdminOperatorRow {
+    id: string;
+    full_name: string;
+    email: string;
+    role: string;
+    village_name: string | null;
+    registered_at: Date;
+    status: string;
+}
+
+export async function getAdminOperators(
+    params: GetAdminOperatorsParams
+) {
+    const {
+        search,
+        role,
+        villageId,
+        page,
+        size,
+    } = params;
+
+    const offset = (page - 1) * size;
+
+    const conditions: Prisma.Sql[] = [
+        Prisma.sql`
+            u.role::text IN (
+                'OPERATOR DESA',
+                'OPERATOR DUKCAPIL'
+            )
+        `,
+    ];
+
+    if (role === "Operator Desa") {
+        conditions.push(
+            Prisma.sql`u.role::text = 'OPERATOR DESA'`
+        );
+    }
+
+    if (role === "Operator Dukcapil") {
+        conditions.push(
+            Prisma.sql`u.role::text = 'OPERATOR DUKCAPIL'`
+        );
+    }
+
+    if (search?.trim()) {
+        const keyword = `%${search.trim()}%`;
+
+        conditions.push(
+            Prisma.sql`
+                (
+                    u.full_name ILIKE ${keyword}
+                    OR u.email ILIKE ${keyword}
+                    OR COALESCE(village_data.village_names, '')
+                        ILIKE ${keyword}
+                    OR COALESCE(village_data.district_names, '')
+                        ILIKE ${keyword}
+                )
+            `
+        );
+    }
+
+    if (villageId) {
+        conditions.push(
+            Prisma.sql`
+                (
+                    u.village_id = ${villageId}::uuid
+                    OR EXISTS (
+                        SELECT 1
+                        FROM operator_villages ov_filter
+                        WHERE ov_filter.user_id = u.id
+                          AND ov_filter.village_id = ${villageId}::uuid
+                    )
+                )
+            `
+        );
+    }
+
+    const whereClause = Prisma.sql`
+        WHERE ${Prisma.join(conditions, " AND ")}
+    `;
+
+    const villageJoin = Prisma.sql`
+        LEFT JOIN LATERAL (
+            SELECT
+                STRING_AGG(
+                    DISTINCT village_items.village_name,
+                    ', ' ORDER BY village_items.village_name
+                ) AS village_names,
+
+                STRING_AGG(
+                    DISTINCT village_items.district_name,
+                    ', ' ORDER BY village_items.district_name
+                ) AS district_names
+
+            FROM (
+                SELECT
+                    v.name AS village_name,
+                    d.name AS district_name
+                FROM villages v
+                LEFT JOIN districts d
+                    ON d.id = v.district_id
+                WHERE v.id = u.village_id
+
+                UNION
+
+                SELECT
+                    v.name AS village_name,
+                    d.name AS district_name
+                FROM operator_villages ov
+                INNER JOIN villages v
+                    ON v.id = ov.village_id
+                LEFT JOIN districts d
+                    ON d.id = v.district_id
+                WHERE ov.user_id = u.id
+            ) AS village_items
+
+        ) AS village_data ON TRUE
+    `;
+
+    const countResult = await prisma.$queryRaw<
+        Array<{ total_data: number }>
+    >`
+        SELECT COUNT(*)::int AS total_data
+        FROM users u
+        ${villageJoin}
+        ${whereClause}
+    `;
+
+    const totalData = countResult[0]?.total_data ?? 0;
+
+    const operators = await prisma.$queryRaw<
+        AdminOperatorRow[]
+    >`
+        SELECT
+            u.id::text AS id,
+            u.full_name,
+            u.email,
+            u.role::text AS role,
+            village_data.village_names AS village_name,
+            u.created_at AS registered_at,
+
+            CASE
+                WHEN u.is_active THEN 'Aktif'
+                ELSE 'Nonaktif'
+            END AS status
+
+        FROM users u
+        ${villageJoin}
+        ${whereClause}
+
+        ORDER BY
+            u.created_at DESC,
+            u.id ASC
+
+        LIMIT ${size}
+        OFFSET ${offset}
+    `;
+
+    return {
+        data: operators.map((operator) => ({
+            id: operator.id,
+            full_name: operator.full_name,
+            email: operator.email,
+            role:
+                operator.role === "OPERATOR DESA"
+                    ? "Operator Desa"
+                    : "Operator Dukcapil",
+            village_name: operator.village_name,
+            registered_at:
+                operator.registered_at.toISOString(),
+            status: operator.status,
+        })),
+
+        paging: {
+            current_page: page,
+            total_page:
+                totalData === 0
+                    ? 0
+                    : Math.ceil(totalData / size),
+            size,
+            total_data: totalData,
+        },
+    };
+}
